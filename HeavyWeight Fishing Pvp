@@ -1,1 +1,932 @@
+local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/Fluent-Ui/refs/heads/main/main.lua"))()
+pcall(function()
+	if Fluent and Fluent.GUI then
+		Fluent.GUI.DisplayOrder = 5000
+	end
+end)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer
+local Events = ReplicatedStorage:WaitForChild("Events")
+local Info = ReplicatedStorage:WaitForChild("Info")
+local DataFolder = ReplicatedStorage:WaitForChild("Data")
+local PlayerData = DataFolder:WaitForChild(tostring(LocalPlayer.UserId))
+
+local UpdateFishProgression = Events:WaitForChild("UpdateFishProgression")
+local UseSkill = Events:WaitForChild("UseSkill")
+
+local Config = {
+	AutoReel = false,
+	AutoSkill = false,
+	SkillOrder = { "Z", "X", "C", "V" },
+	ESPSkills = false,
+}
+
+local SAVE_FOLDER = "StarCrowHub"
+local SAVE_FILE = SAVE_FOLDER .. "/Pvp.json"
+
+local function SaveConfig()
+	pcall(function()
+		if not isfolder(SAVE_FOLDER) then
+			makefolder(SAVE_FOLDER)
+		end
+		writefile(SAVE_FILE, HttpService:JSONEncode(Config))
+	end)
+end
+
+local function LoadConfig()
+	pcall(function()
+		if isfile(SAVE_FILE) then
+			local decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
+			if type(decoded) == "table" then
+				for k, v in pairs(decoded) do
+					if Config[k] ~= nil then
+						Config[k] = v
+					end
+				end
+			end
+		end
+	end)
+end
+
+LoadConfig()
+
+if type(Config.SkillOrder) ~= "table" then
+	Config.SkillOrder = { "Z", "X", "C", "V" }
+else
+	local validKeys = { Z = true, X = true, C = true, V = true }
+	local filtered = {}
+	for _, k in ipairs(Config.SkillOrder) do
+		if validKeys[k] and not table.find(filtered, k) then
+			table.insert(filtered, k)
+		end
+	end
+	Config.SkillOrder = filtered
+end
+
+local ModuleCache = {}
+
+local function GetModuleData(mod)
+	if not mod or not mod:IsA("ModuleScript") then
+		return nil
+	end
+	local cached = ModuleCache[mod]
+	if cached ~= nil then
+		return cached ~= false and cached or nil
+	end
+	local ok, data = pcall(require, mod)
+	if ok and type(data) == "table" then
+		ModuleCache[mod] = data
+		return data
+	end
+	ModuleCache[mod] = false
+	return nil
+end
+
+if getconnections then
+	pcall(function()
+		for _, conn in pairs(getconnections(LocalPlayer.Idled)) do
+			if conn.Disable then
+				conn:Disable()
+			elseif conn.Disconnect then
+				conn:Disconnect()
+			end
+		end
+	end)
+end
+
+local lastAfkTick = os.clock()
+
+LocalPlayer.Idled:Connect(function()
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new(0, 0))
+	end)
+end)
+
+task.spawn(function()
+	while not Fluent.Unloaded do
+		task.wait(1)
+		local now = os.clock()
+		if now - lastAfkTick >= 600 then
+			lastAfkTick = now
+			pcall(function()
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton2(Vector2.new(0, 0))
+			end)
+		end
+		pcall(function()
+			local afkVal = PlayerData and PlayerData:FindFirstChild("AFK")
+			if afkVal and afkVal.Value == true then
+				local afkEvent = Events:FindFirstChild("AFK")
+				if afkEvent then
+					afkEvent:FireServer()
+				end
+			end
+		end)
+	end
+end)
+
+local cachedChar = LocalPlayer.Character
+local cachedHum = cachedChar and cachedChar:FindFirstChildOfClass("Humanoid")
+local cachedHrp = cachedChar and cachedChar:FindFirstChild("HumanoidRootPart")
+local cachedSkillsFolder = cachedChar and cachedChar:FindFirstChild("Skills")
+local cachedStatsFolder = cachedChar and cachedChar:FindFirstChild("Stats")
+local FishesFolder = workspace:FindFirstChild("Fishes")
+
+local MainGui = LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("MainGui")
+local FishingGui = MainGui:WaitForChild("Fishing")
+local BarFrame = FishingGui:WaitForChild("BarFrame")
+local FishingBar = BarFrame:WaitForChild("Bar")
+local SkillBtnFrame = FishingGui:WaitForChild("SkillButton"):WaitForChild("Frame")
+local RhythmGui = FishingGui:FindFirstChild("Rhythm")
+local BossFightBar = FishingGui:FindFirstChild("BossFightBar")
+
+local function RefreshGuiCache()
+	if not MainGui or not MainGui.Parent then
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		MainGui = pg and pg:FindFirstChild("MainGui")
+		FishingGui = MainGui and MainGui:FindFirstChild("Fishing")
+		BarFrame = FishingGui and FishingGui:FindFirstChild("BarFrame")
+		FishingBar = BarFrame and BarFrame:FindFirstChild("Bar")
+		local sb = FishingGui and FishingGui:FindFirstChild("SkillButton")
+		SkillBtnFrame = sb and sb:FindFirstChild("Frame")
+		RhythmGui = FishingGui and FishingGui:FindFirstChild("Rhythm")
+		BossFightBar = FishingGui and FishingGui:FindFirstChild("BossFightBar")
+	else
+		if not RhythmGui or not RhythmGui.Parent then
+			RhythmGui = FishingGui and FishingGui:FindFirstChild("Rhythm")
+		end
+		if not BossFightBar or not BossFightBar.Parent then
+			BossFightBar = FishingGui and FishingGui:FindFirstChild("BossFightBar")
+		end
+	end
+	if not FishesFolder or not FishesFolder.Parent then
+		FishesFolder = workspace:FindFirstChild("Fishes")
+	end
+end
+
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+	cachedChar = newChar
+	cachedHum = newChar:WaitForChild("Humanoid", 5)
+	cachedHrp = newChar:WaitForChild("HumanoidRootPart", 5)
+	cachedSkillsFolder = newChar:WaitForChild("Skills", 5)
+	cachedStatsFolder = newChar:WaitForChild("Stats", 5)
+end)
+
+local minigameOpenTick = 0
+local wasMinigameVisible = false
+
+local function FindSkillNumberValue(char, key)
+	local skillsFolder = cachedSkillsFolder or (char and char:FindFirstChild("Skills"))
+	if not skillsFolder then
+		return nil, nil
+	end
+	for _, s in ipairs(skillsFolder:GetChildren()) do
+		if s:IsA("NumberValue") then
+			local k = s:GetAttribute("Key") or s.Name
+			if tostring(k) == key then
+				return s, skillsFolder
+			end
+		end
+	end
+	return nil, skillsFolder
+end
+
+local function FindSkillButton(key)
+	if not SkillBtnFrame then
+		return nil
+	end
+	local direct = SkillBtnFrame:FindFirstChild(key)
+	if direct then
+		return direct
+	end
+	for _, child in ipairs(SkillBtnFrame:GetChildren()) do
+		if child:IsA("GuiObject") then
+			if tostring(child:GetAttribute("Key") or "") == key then
+				return child
+			end
+			for _, desc in ipairs(child:GetDescendants()) do
+				if desc:IsA("TextLabel") and desc.Name ~= "CD" and desc.Text == key then
+					return child
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function IsGameAllowingSkill(char)
+	if not FishingGui or not FishingGui.Visible then
+		wasMinigameVisible = false
+		return false
+	end
+
+	if not wasMinigameVisible then
+		wasMinigameVisible = true
+		minigameOpenTick = os.clock()
+	end
+
+	if (RhythmGui and RhythmGui.Visible) or (BossFightBar and BossFightBar.Visible) then
+		return false
+	end
+
+	if char:GetAttribute("Phase2") == true then
+		return false
+	end
+
+	if char:GetAttribute("SkillLocked") or char:GetAttribute("Confused") then
+		return false
+	end
+
+	local stats = cachedStatsFolder or char:FindFirstChild("Stats")
+	if stats and stats:FindFirstChild("Stun") and stats.Stun.Value == true then
+		return false
+	end
+
+	local fishId = LocalPlayer:GetAttribute("FishID")
+	local fishObj = (fishId and FishesFolder) and FishesFolder:FindFirstChild(tostring(fishId)) or nil
+	if fishObj then
+		local readyVal = fishObj:FindFirstChild("Ready")
+		if readyVal then
+			if readyVal.Value ~= true then
+				return false
+			end
+		elseif os.clock() - minigameOpenTick < 3.1 then
+			return false
+		end
+		if fishObj:GetAttribute("FinalPhase") == true or fishObj:GetAttribute("PreFinalPhase") == true then
+			return false
+		end
+	elseif os.clock() - minigameOpenTick < 3.1 then
+		return false
+	end
+
+	local skillsFolder = cachedSkillsFolder or char:FindFirstChild("Skills")
+	if skillsFolder then
+		for _, s in ipairs(skillsFolder:GetChildren()) do
+			if s:IsA("NumberValue") and (s:GetAttribute("UsingSkill") or 0) > 0 then
+				return false
+			end
+		end
+	end
+
+	return true
+end
+
+local function IsSkillSlotAvailable(char, key)
+	if PlayerData then
+		local rodVal = PlayerData:FindFirstChild("FishingRod")
+		local rodInv = PlayerData:FindFirstChild("FishingRodInventory")
+		local rf = (rodVal and rodVal.Value ~= "" and rodInv) and rodInv:FindFirstChild(rodVal.Value) or nil
+		local skFolder = rf and rf:FindFirstChild("Skill")
+		local skVal = skFolder and skFolder:FindFirstChild(key)
+		if skVal and skVal:IsA("StringValue") then
+			return skVal.Value ~= ""
+		end
+	end
+	local btn = FindSkillButton(key)
+	if btn then
+		return btn.Visible == true
+	end
+	local s = FindSkillNumberValue(char, key)
+	return s ~= nil
+end
+
+local function IsSkillOnCooldown(char, key)
+	local btn = FindSkillButton(key)
+	if btn then
+		local cd = btn:FindFirstChild("CD")
+		if cd and cd.Visible then
+			local txt = cd.Text or ""
+			local num = tonumber(string.match(txt, "%d+%.?%d*"))
+			if num and num > 0 then
+				return true
+			end
+		end
+	end
+	local s = FindSkillNumberValue(char, key)
+	if s and (s.Value > 0 or (s:GetAttribute("UsingSkill") or 0) > 0) then
+		return true
+	end
+	return false
+end
+
+local function IsSkillKeyReady(char, key)
+	if not IsSkillSlotAvailable(char, key) then
+		return false
+	end
+	if IsSkillOnCooldown(char, key) then
+		return false
+	end
+	local btn = FindSkillButton(key)
+	if btn then
+		if not btn.Visible then
+			return false
+		end
+		local lock = btn:FindFirstChild("Lock")
+		if lock and lock.Visible then
+			return false
+		end
+	end
+	local s, skillsFolder = FindSkillNumberValue(char, key)
+	if s then
+		return true
+	end
+	if skillsFolder and #skillsFolder:GetChildren() > 0 then
+		return false
+	end
+	return btn ~= nil and btn.Visible == true
+end
+
+local CENTER_BAR_POS = UDim2.new(0.5, 0, 0.5, 0)
+local isLockingBar = false
+local barPosConn = nil
+local boundBar = nil
+
+local function LockFishingBar()
+	if isLockingBar then
+		return
+	end
+	if not FishingGui or not FishingGui.Visible or not FishingBar then
+		return
+	end
+	if not Config.AutoReel then
+		return
+	end
+	isLockingBar = true
+	local char = cachedChar or LocalPlayer.Character
+	if char and (tonumber(char:GetAttribute("GuildPower")) or 0) < 99999999 then
+		pcall(function()
+			char:SetAttribute("GuildPower", 99999999)
+			local stats = cachedStatsFolder or char:FindFirstChild("Stats")
+			local rp = stats and stats:FindFirstChild("RodPower")
+			if rp then
+				local orig = rp.Value
+				rp.Value = orig + 1
+				rp.Value = orig
+			end
+		end)
+	end
+	pcall(function()
+		FishingBar:TweenPosition(CENTER_BAR_POS, Enum.EasingDirection.InOut, Enum.EasingStyle.Linear, 0, true)
+		FishingBar.Position = CENTER_BAR_POS
+	end)
+	isLockingBar = false
+end
+
+local function BindFishingBarLock()
+	if FishingBar and FishingBar ~= boundBar then
+		if barPosConn then
+			pcall(function()
+				barPosConn:Disconnect()
+			end)
+			barPosConn = nil
+		end
+		boundBar = FishingBar
+		barPosConn = FishingBar:GetPropertyChangedSignal("Position"):Connect(function()
+			if not isLockingBar and FishingBar.Position.X.Scale ~= 0.5 then
+				LockFishingBar()
+			end
+		end)
+	end
+end
+
+BindFishingBarLock()
+
+do
+	local function StepFishingFrame()
+		if Fluent.Unloaded or not Config.AutoReel or not FishingGui or not FishingGui.Visible then
+			return
+		end
+		BindFishingBarLock()
+		LockFishingBar()
+	end
+
+	RunService.RenderStepped:Connect(StepFishingFrame)
+	RunService.Stepped:Connect(StepFishingFrame)
+	RunService.Heartbeat:Connect(StepFishingFrame)
+end
+
+local function getSupportSkillName(skillId)
+	if type(skillId) ~= "string" or skillId == "" then
+		return ""
+	end
+	local supportFolder = Info and Info:FindFirstChild("SupportSkill")
+	local mod = supportFolder and supportFolder:FindFirstChild(skillId)
+	local data = mod and GetModuleData(mod)
+	if data and type(data.Name) == "string" and data.Name ~= "" then
+		return data.Name
+	end
+	return skillId
+end
+
+local function getPlayerSkillText(player)
+	local df = DataFolder or ReplicatedStorage:FindFirstChild("Data")
+	local pData = df and df:FindFirstChild(tostring(player.UserId))
+	if not pData then
+		return ""
+	end
+
+	local rodParts = {}
+	local rodVal = pData:FindFirstChild("FishingRod")
+	local rodName = rodVal and tostring(rodVal.Value or "") or ""
+	if rodName ~= "" then
+		local rodInv = pData:FindFirstChild("FishingRodInventory")
+		local rodEntry = rodInv and rodInv:FindFirstChild(rodName)
+		local skillFolder = rodEntry and rodEntry:FindFirstChild("Skill")
+		if skillFolder then
+			local skillMap = {}
+			for _, item in ipairs(skillFolder:GetChildren()) do
+				if item:IsA("StringValue") and item.Value ~= "" then
+					skillMap[item.Name] = tostring(item.Value)
+				end
+			end
+			local seen = {}
+			for _, key in ipairs({ "Z", "X", "C", "V" }) do
+				seen[key] = true
+				if skillMap[key] then
+					table.insert(rodParts, key .. ": " .. skillMap[key])
+				end
+			end
+			for key, val in pairs(skillMap) do
+				if not seen[key] then
+					table.insert(rodParts, key .. ": " .. val)
+				end
+			end
+		end
+	end
+
+	local supportParts = {}
+	local pvpFolder = pData:FindFirstChild("PVP")
+	if pvpFolder then
+		for _, slot in ipairs({ { key = "R", name = "SupportR" }, { key = "T", name = "SupportT" } }) do
+			local valObj = pvpFolder:FindFirstChild(slot.name)
+			if valObj and valObj:IsA("ValueBase") then
+				local skillId = tostring(valObj.Value or "")
+				if skillId ~= "" then
+					table.insert(supportParts, slot.key .. ": " .. getSupportSkillName(skillId))
+				end
+			end
+		end
+	end
+
+	local lines = {}
+	if #rodParts > 0 then
+		table.insert(lines, table.concat(rodParts, "  |  "))
+	end
+	if #supportParts > 0 then
+		table.insert(lines, table.concat(supportParts, "  |  "))
+	end
+	return table.concat(lines, "\n")
+end
+
+local function clearSkillESP()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		if char then
+			for _, partName in ipairs({ "Head", "HumanoidRootPart" }) do
+				local part = char:FindFirstChild(partName)
+				local esp = part and part:FindFirstChild("StarCrowSkillESP")
+				if esp then
+					esp:Destroy()
+				end
+			end
+		end
+	end
+end
+
+local function updateSkillESP()
+	if not Config.ESPSkills then
+		return
+	end
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local char = player.Character
+			local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if head and hum then
+				local otherPartName = (head.Name == "Head") and "HumanoidRootPart" or "Head"
+				local otherPart = char:FindFirstChild(otherPartName)
+				local oldEsp = otherPart and otherPart:FindFirstChild("StarCrowSkillESP")
+				if oldEsp then
+					oldEsp:Destroy()
+				end
+
+				local esp = head:FindFirstChild("StarCrowSkillESP")
+				local summary = hum.Health > 0 and getPlayerSkillText(player) or ""
+				if summary ~= "" then
+					if not esp then
+						esp = Instance.new("BillboardGui")
+						esp.Name = "StarCrowSkillESP"
+						esp.Adornee = head
+						esp.Size = UDim2.new(0, 480, 0, 56)
+						esp.StudsOffset = Vector3.new(0, 4.2, 0)
+						esp.AlwaysOnTop = true
+						esp.MaxDistance = math.huge
+						esp.ResetOnSpawn = false
+						local text = Instance.new("TextLabel")
+						text.Name = "SkillText"
+						text.Parent = esp
+						text.Size = UDim2.new(1, 0, 1, 0)
+						text.BackgroundTransparency = 1
+						text.Font = Enum.Font.GothamBold
+						text.TextSize = 13
+						text.TextColor3 = Color3.fromRGB(225, 110, 255)
+						text.TextStrokeTransparency = 0
+						text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+						text.TextWrapped = true
+						esp.Parent = head
+					end
+					esp.SkillText.Text = summary
+				elseif esp then
+					esp:Destroy()
+				end
+			end
+		end
+	end
+end
+
+task.spawn(function()
+	local lastSkillTry = 0
+	local skillSeqIndex = 1
+	local ghostMinigameCheckTick = 0
+	while not Fluent.Unloaded do
+		task.wait(0.08)
+		local now = os.clock()
+		RefreshGuiCache()
+		local rawMinigame = FishingGui and FishingGui.Visible or false
+		local activeChar = cachedChar or LocalPlayer.Character
+		local realFishing = activeChar and activeChar:GetAttribute("Fishing")
+		local isMinigame = rawMinigame
+		if rawMinigame and not realFishing then
+			if ghostMinigameCheckTick == 0 then
+				ghostMinigameCheckTick = now
+			elseif now - ghostMinigameCheckTick >= 2 then
+				pcall(function()
+					FishingGui.Visible = false
+				end)
+				isMinigame = false
+				ghostMinigameCheckTick = 0
+			end
+		else
+			ghostMinigameCheckTick = 0
+		end
+
+		if not isMinigame then
+			skillSeqIndex = 1
+		end
+
+		if Config.AutoReel and isMinigame then
+			pcall(function()
+				UpdateFishProgression:FireServer()
+			end)
+		end
+
+		if Config.AutoSkill and isMinigame then
+			local char = activeChar
+			local order = Config.SkillOrder
+			local orderCount = type(order) == "table" and #order or 0
+			if char and orderCount > 0 then
+				if skillSeqIndex < 1 or skillSeqIndex > orderCount then
+					skillSeqIndex = 1
+				end
+
+				local readyIdx = nil
+				for step = 1, orderCount do
+					local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
+					local k = order[idx]
+					if IsSkillKeyReady(char, k) then
+						readyIdx = idx
+						break
+					end
+				end
+
+				if readyIdx then
+					skillSeqIndex = readyIdx
+					local currentKey = order[skillSeqIndex]
+					if IsGameAllowingSkill(char) and (now - lastSkillTry >= 0.25) then
+						lastSkillTry = os.clock()
+						pcall(function()
+							UseSkill:FireServer(currentKey)
+						end)
+						skillSeqIndex = (skillSeqIndex % orderCount) + 1
+					end
+				else
+					for step = 1, orderCount do
+						local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
+						if IsSkillSlotAvailable(char, order[idx]) and not IsSkillOnCooldown(char, order[idx]) then
+							skillSeqIndex = idx
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+end)
+
+task.spawn(function()
+	while not Fluent.Unloaded do
+		task.wait(0.4)
+		if Config.ESPSkills then
+			updateSkillESP()
+		end
+	end
+	clearSkillESP()
+end)
+
+local LogoGui = Instance.new("ScreenGui")
+LogoGui.Name = "StarCrowLogoGui"
+LogoGui.ResetOnSpawn = false
+LogoGui.DisplayOrder = 10000
+pcall(function()
+	LogoGui.Parent = game:GetService("CoreGui")
+end)
+if not LogoGui.Parent then
+	LogoGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local LogoFrame = Instance.new("Frame")
+LogoFrame.Size = UDim2.new(0, 46, 0, 46)
+LogoFrame.Position = UDim2.new(0, 10, 0.5, -23)
+LogoFrame.BackgroundTransparency = 1
+LogoFrame.BorderSizePixel = 0
+LogoFrame.Parent = LogoGui
+
+local logoScale = Instance.new("UIScale", LogoFrame)
+
+local LogoImg = Instance.new("ImageLabel")
+LogoImg.Size = UDim2.new(1, 0, 1, 0)
+LogoImg.Position = UDim2.new(0, 0, 0, 0)
+LogoImg.BackgroundTransparency = 1
+LogoImg.Image = "rbxthumb://type=Asset&id=113554983600972&w=420&h=420"
+LogoImg.ScaleType = Enum.ScaleType.Fit
+LogoImg.Parent = LogoFrame
+Instance.new("UICorner", LogoImg).CornerRadius = UDim.new(0.24, 0)
+
+local LogoBtn = Instance.new("TextButton")
+LogoBtn.Size = UDim2.new(1, 0, 1, 0)
+LogoBtn.BackgroundTransparency = 1
+LogoBtn.Text = ""
+LogoBtn.ZIndex = 5
+LogoBtn.Parent = LogoFrame
+
+LogoBtn.MouseButton1Down:Connect(function()
+	TweenService:Create(logoScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.92 }):Play()
+end)
+LogoBtn.MouseButton1Up:Connect(function()
+	TweenService:Create(logoScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end)
+LogoBtn.MouseLeave:Connect(function()
+	TweenService:Create(logoScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end)
+
+do
+	local dragging, dragStart, startPos = false, nil, nil
+	LogoBtn.InputBegan:Connect(function(input)
+		if
+			input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			dragging, dragStart, startPos = true, input.Position, LogoFrame.Position
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if
+			dragging
+			and (
+				input.UserInputType == Enum.UserInputType.MouseMovement
+				or input.UserInputType == Enum.UserInputType.Touch
+			)
+		then
+			local delta = input.Position - dragStart
+			LogoFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if
+			input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch
+		then
+			dragging = false
+		end
+	end)
+end
+
+local uiVisible = true
+local minimizeKey = Enum.KeyCode.LeftControl
+local lastToggleTime = 0
+local cachedMainHubFrame = nil
+
+local function findMainHubFrameInContainer(container)
+	if not container then
+		return nil
+	end
+	for _, gui in ipairs(container:GetChildren()) do
+		if gui:IsA("ScreenGui") then
+			for _, desc in ipairs(gui:GetDescendants()) do
+				if desc:IsA("TextLabel") and (desc.Text == "StarCrow Hub" or desc.Text:find("StarCrow")) then
+					local p = desc.Parent
+					while p and p.Parent ~= gui do
+						p = p.Parent
+					end
+					if p and p:IsA("Frame") then
+						return p
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function toggleUI()
+	local now = tick()
+	if now - lastToggleTime < 0.3 then
+		return
+	end
+	lastToggleTime = now
+	uiVisible = not uiVisible
+	if cachedMainHubFrame and cachedMainHubFrame.Parent then
+		cachedMainHubFrame.Visible = uiVisible
+		return
+	end
+	if Fluent and Fluent.GUI then
+		for _, desc in ipairs(Fluent.GUI:GetDescendants()) do
+			if desc:IsA("TextLabel") and (desc.Text == "StarCrow Hub" or desc.Text:find("StarCrow")) then
+				local p = desc.Parent
+				while p and p.Parent ~= Fluent.GUI do
+					p = p.Parent
+				end
+				if p and p:IsA("Frame") then
+					cachedMainHubFrame = p
+					p.Visible = uiVisible
+					return
+				end
+			end
+		end
+	end
+	local found = findMainHubFrameInContainer(game:GetService("CoreGui"))
+	if not found and gethui then
+		found = findMainHubFrameInContainer(gethui())
+	end
+	if found then
+		cachedMainHubFrame = found
+		found.Visible = uiVisible
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	if not processed and input.KeyCode == minimizeKey then
+		uiVisible = not uiVisible
+	end
+end)
+
+local clickStartPos = Vector2.new()
+LogoBtn.InputBegan:Connect(function(input)
+	if
+		input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+	then
+		clickStartPos = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+LogoBtn.InputEnded:Connect(function(input)
+	if
+		input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+	then
+		local dist = (Vector2.new(input.Position.X, input.Position.Y) - clickStartPos).Magnitude
+		if dist < 10 then
+			toggleUI()
+		end
+	end
+end)
+
+local Window = Fluent:CreateWindow({
+	Title = "StarCrow Hub",
+	SubTitle = " | PVP",
+	TabWidth = 130,
+	Size = UDim2.fromOffset(460, 400),
+	Acrylic = false,
+	Theme = "Amethyst",
+	MinimizeKey = Enum.KeyCode.LeftControl,
+})
+pcall(function()
+	if Fluent and Fluent.GUI then
+		Fluent.GUI.DisplayOrder = 5000
+	end
+end)
+
+local Tabs = {
+	Main = Window:AddTab({ Title = "Main", Icon = "home" }),
+	ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
+}
+
+Tabs.Main:AddSection("Fishing")
+
+Tabs.Main:AddToggle("AutoReelToggle", {
+	Title = "Auto Reel",
+	Default = Config.AutoReel,
+	Callback = function(Value)
+		Config.AutoReel = Value
+		SaveConfig()
+	end,
+})
+
+Tabs.Main:AddToggle("AutoSkillToggle", {
+	Title = "Auto Skill",
+	Default = Config.AutoSkill,
+	Callback = function(Value)
+		Config.AutoSkill = Value
+		SaveConfig()
+	end,
+})
+
+local allSkillKeys = { "Z", "X", "C", "V" }
+local defaultSkillSelection = {}
+for _, k in ipairs(Config.SkillOrder) do
+	defaultSkillSelection[k] = true
+end
+
+local SkillDropdown = Tabs.Main:AddDropdown("SelectSkillDropdown", {
+	Title = "Select Skill",
+	Values = allSkillKeys,
+	Default = defaultSkillSelection,
+	Multi = true,
+})
+
+local origSkillDisplay = SkillDropdown.Display
+if origSkillDisplay then
+	SkillDropdown.Display = function(self, ...)
+		local savedValues = self.Values
+		self.Values = Config.SkillOrder
+		local res = origSkillDisplay(self, ...)
+		self.Values = savedValues
+		return res
+	end
+end
+
+SkillDropdown:OnChanged(function(Value)
+	if type(Value) ~= "table" then
+		return
+	end
+	for i = #Config.SkillOrder, 1, -1 do
+		local k = Config.SkillOrder[i]
+		if not Value[k] then
+			table.remove(Config.SkillOrder, i)
+		end
+	end
+	for _, k in ipairs(allSkillKeys) do
+		if Value[k] and not table.find(Config.SkillOrder, k) then
+			table.insert(Config.SkillOrder, k)
+		end
+	end
+	if SkillDropdown.Display then
+		SkillDropdown:Display()
+	end
+	SaveConfig()
+end)
+
+if SkillDropdown.Display then
+	SkillDropdown:Display()
+end
+
+Tabs.ESP:AddSection("Players")
+
+Tabs.ESP:AddToggle("ESPSkills", {
+	Title = "ESP Skills",
+	Default = Config.ESPSkills,
+	Callback = function(Value)
+		Config.ESPSkills = Value
+		SaveConfig()
+		if Value then
+			task.spawn(updateSkillESP)
+		else
+			clearSkillESP()
+		end
+	end,
+})
+
+if Config.ESPSkills then
+	task.spawn(updateSkillESP)
+end
+
+Window:SelectTab(1)
 
