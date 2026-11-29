@@ -30,7 +30,7 @@ local Config = {
 }
 
 local SAVE_FOLDER = "StarCrowHub"
-local SAVE_FILE = SAVE_FOLDER .. "/Pvp.json"
+local SAVE_FILE = SAVE_FOLDER .. "/HeavyWeight Fishing Pvp.json"
 
 local function SaveConfig()
 	pcall(function()
@@ -908,6 +908,22 @@ if SkillDropdown.Display then
 	SkillDropdown:Display()
 end
 
+Tabs.Main:AddSection("PVP")
+
+Tabs.Main:AddButton({
+	Title = "Find Match",
+	Callback = function()
+		task.spawn(function()
+			pcall(function()
+				local ev = Events:FindFirstChild("PVPQueue") or Events:WaitForChild("PVPQueue", 3)
+				if ev then
+					ev:FireServer()
+				end
+			end)
+		end)
+	end,
+})
+
 Tabs.ESP:AddSection("Players")
 
 Tabs.ESP:AddToggle("ESPSkills", {
@@ -929,4 +945,3 @@ if Config.ESPSkills then
 end
 
 Window:SelectTab(1)
-
