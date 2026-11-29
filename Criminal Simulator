@@ -1,0 +1,682 @@
+local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/Fluent-Ui/refs/heads/main/main.lua"))()
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+
+local LocalPlayer = Players.LocalPlayer
+
+local CURRENT_CONFIG_VERSION = 2
+
+local Config = {
+    ConfigVersion = CURRENT_CONFIG_VERSION,
+    ESPEnabled = false,
+    ESPNPCEnabled = false,
+    ESPItemEnabled = false,
+    InstantInteract = false,
+    MinimizeKey = "RightControl",
+}
+
+local SAVE_FOLDER = "StarCrowHub"
+local SAVE_FILE = SAVE_FOLDER .. "/Criminal Simulator.json"
+
+local function SaveConfig()
+    pcall(function()
+        if not isfolder(SAVE_FOLDER) then makefolder(SAVE_FOLDER) end
+        writefile(SAVE_FILE, HttpService:JSONEncode(Config))
+    end)
+end
+
+local function LoadConfig()
+    local shouldSaveMigration = false
+    pcall(function()
+        if isfile(SAVE_FILE) then
+            local decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
+            if type(decoded) == "table" then
+                local savedVersion = tonumber(decoded.ConfigVersion) or 1
+                for k, v in pairs(decoded) do
+                    if Config[k] ~= nil then
+                        Config[k] = v
+                    end
+                end
+                if savedVersion < CURRENT_CONFIG_VERSION then
+                    if decoded.MinimizeKey == nil or decoded.MinimizeKey == "LeftControl" then
+                        Config.MinimizeKey = "RightControl"
+                    end
+                    Config.ConfigVersion = CURRENT_CONFIG_VERSION
+                    shouldSaveMigration = true
+                end
+            end
+        end
+    end)
+    if shouldSaveMigration then
+        SaveConfig()
+    end
+end
+
+LoadConfig()
+
+local function resolveKeyCode(value, fallback)
+    if typeof(value) == "EnumItem" and value.EnumType == Enum.KeyCode then
+        if value ~= Enum.KeyCode.Unknown then
+            return value
+        end
+        return fallback
+    end
+    local name = tostring(value or ""):gsub("Enum%.KeyCode%.", "")
+    local resolved = Enum.KeyCode[name]
+    if resolved and resolved ~= Enum.KeyCode.Unknown then
+        return resolved
+    end
+    return fallback
+end
+
+local minimizeKey = resolveKeyCode(Config.MinimizeKey, Enum.KeyCode.RightControl)
+local lastToggleTime = 0
+local Window = nil
+
+local originalHoldDurations = setmetatable({}, { __mode = "k" })
+
+local function applyInstantPrompt(prompt)
+    if not prompt or not prompt:IsA("ProximityPrompt") then return end
+    if originalHoldDurations[prompt] == nil then
+        originalHoldDurations[prompt] = prompt.HoldDuration
+    end
+    prompt.HoldDuration = 0
+end
+
+local function setInstantInteract(enabled)
+    if enabled then
+        pcall(function()
+            for _, desc in ipairs(workspace:GetDescendants()) do
+                if desc:IsA("ProximityPrompt") then
+                    applyInstantPrompt(desc)
+                end
+            end
+        end)
+    else
+        for prompt, orig in pairs(originalHoldDurations) do
+            if prompt and prompt.Parent then
+                pcall(function()
+                    prompt.HoldDuration = orig
+                end)
+            end
+            originalHoldDurations[prompt] = nil
+        end
+    end
+end
+
+workspace.DescendantAdded:Connect(function(desc)
+    if Config.InstantInteract and desc:IsA("ProximityPrompt") then
+        task.defer(applyInstantPrompt, desc)
+    end
+end)
+
+ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
+    if not Config.InstantInteract or not prompt or not prompt:IsA("ProximityPrompt") then return end
+    local hadHold = prompt.HoldDuration > 0
+    applyInstantPrompt(prompt)
+    if hadHold and fireproximityprompt then
+        pcall(fireproximityprompt, prompt)
+    end
+end)
+
+if Config.InstantInteract then
+    task.defer(function()
+        setInstantInteract(true)
+    end)
+end
+
+local function clearPlayerESP()
+    for _, player in ipairs(Players:GetPlayers()) do
+        local char = player.Character
+        if char then
+            for _, partName in ipairs({ "Head", "HumanoidRootPart" }) do
+                local part = char:FindFirstChild(partName)
+                local esp = part and part:FindFirstChild("StarCrowESP")
+                if esp then esp:Destroy() end
+            end
+            local hl = char:FindFirstChild("StarCrowPlayerHL")
+            if hl then hl:Destroy() end
+        end
+    end
+end
+
+local function updatePlayerESP()
+    if not Config.ESPEnabled then return end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local char = player.Character
+            if char then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+                if hum and head then
+                    local otherName = (head.Name == "Head") and "HumanoidRootPart" or "Head"
+                    local otherPart = char:FindFirstChild(otherName)
+                    local oldEsp = otherPart and otherPart:FindFirstChild("StarCrowESP")
+                    if oldEsp then oldEsp:Destroy() end
+
+                    local esp = head:FindFirstChild("StarCrowESP")
+                    local hl = char:FindFirstChild("StarCrowPlayerHL")
+
+                    if hum.Health > 0 then
+                        local playerColor = Color3.fromRGB(255, 255, 255)
+                        if player.Team and player.Team.TeamColor then
+                            playerColor = player.Team.TeamColor.Color
+                        elseif player.TeamColor then
+                            playerColor = player.TeamColor.Color
+                        end
+
+                        if not esp then
+                            esp = Instance.new("BillboardGui")
+                            esp.Name = "StarCrowESP"
+                            esp.Adornee = head
+                            esp.Size = UDim2.new(0, 200, 0, 24)
+                            esp.StudsOffset = Vector3.new(0, 2.2, 0)
+                            esp.AlwaysOnTop = true
+                            esp.MaxDistance = math.huge
+                            local text = Instance.new("TextLabel")
+                            text.Name = "NameText"
+                            text.Parent = esp
+                            text.Size = UDim2.new(1, 0, 1, 0)
+                            text.BackgroundTransparency = 1
+                            text.TextScaled = false
+                            text.TextSize = 13
+                            text.Font = Enum.Font.GothamBold
+                            text.TextStrokeTransparency = 0
+                            text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                            text.TextXAlignment = Enum.TextXAlignment.Center
+                            esp.Parent = head
+                        end
+                        esp.NameText.TextColor3 = playerColor
+                        if esp.NameText.Text ~= player.DisplayName then
+                            esp.NameText.Text = player.DisplayName
+                        end
+
+                        if not hl then
+                            hl = Instance.new("Highlight")
+                            hl.Name = "StarCrowPlayerHL"
+                            hl.FillColor = playerColor
+                            hl.OutlineColor = playerColor
+                            hl.FillTransparency = 0.75
+                            hl.OutlineTransparency = 0
+                            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                            hl.Parent = char
+                        elseif hl.OutlineColor ~= playerColor then
+                            hl.FillColor = playerColor
+                            hl.OutlineColor = playerColor
+                        end
+                    else
+                        if esp then esp:Destroy() end
+                        if hl then hl:Destroy() end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local NPC_FOLDER_COLORS = {
+    Police = Color3.fromRGB(70, 150, 255),
+    Guards = Color3.fromRGB(255, 95, 70),
+    Npcs = Color3.fromRGB(255, 225, 85),
+}
+
+local activeNpcEsp = {}
+
+local function clearNPCESP()
+    for npc, hl in pairs(activeNpcEsp) do
+        if hl and hl.Parent then
+            hl:Destroy()
+        end
+        activeNpcEsp[npc] = nil
+    end
+    for folderName, _ in pairs(NPC_FOLDER_COLORS) do
+        local folder = workspace:FindFirstChild(folderName)
+        if folder then
+            for _, desc in ipairs(folder:GetDescendants()) do
+                if desc:IsA("Highlight") and desc.Name == "StarCrowNPCESP" then
+                    desc:Destroy()
+                end
+            end
+        end
+    end
+end
+
+local function collectModelsFromContainer(container, out)
+    if not container then return end
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA("Folder") then
+            collectModelsFromContainer(child, out)
+        elseif child:IsA("Model") then
+            table.insert(out, child)
+        end
+    end
+end
+
+local function updateNPCESP()
+    if not Config.ESPNPCEnabled then return end
+    local seen = {}
+    for folderName, outlineColor in pairs(NPC_FOLDER_COLORS) do
+        local folder = workspace:FindFirstChild(folderName)
+        if folder then
+            local models = {}
+            collectModelsFromContainer(folder, models)
+            for _, npc in ipairs(models) do
+                if not Players:GetPlayerFromCharacter(npc) then
+                    local hum = npc:FindFirstChildOfClass("Humanoid")
+                    if not hum or hum.Health > 0 then
+                        seen[npc] = true
+                        local hl = activeNpcEsp[npc]
+                        if not hl or not hl.Parent or hl.Adornee ~= npc then
+                            if hl and hl.Parent then hl:Destroy() end
+                            hl = npc:FindFirstChild("StarCrowNPCESP")
+                            if not hl then
+                                hl = Instance.new("Highlight")
+                                hl.Name = "StarCrowNPCESP"
+                                hl.Adornee = npc
+                                hl.FillTransparency = 1
+                                hl.OutlineTransparency = 0
+                                hl.OutlineColor = outlineColor
+                                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                                hl.Parent = npc
+                            end
+                            activeNpcEsp[npc] = hl
+                        elseif hl.OutlineColor ~= outlineColor then
+                            hl.OutlineColor = outlineColor
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for npc, hl in pairs(activeNpcEsp) do
+        if not seen[npc] or not npc.Parent then
+            if hl and hl.Parent then hl:Destroy() end
+            activeNpcEsp[npc] = nil
+        end
+    end
+end
+
+local SPECIAL_LOOT_KINDS = {
+    Tool = true,
+    MedKit = true,
+    Package = true,
+    ACGas = true,
+    SpikeStrip = true,
+    Jammer = true,
+    TruckKey = true,
+    HeliKeys = true,
+    DesertMap = true,
+    AmmoBox = true,
+    CardSwiper = true,
+    FurnitureBox = true,
+    HeistPiece = true,
+    Daughter = true,
+}
+
+local ITEM_ESP_RANGE = 100
+local activeItemEsp = {}
+
+local function collectContainerItems(container, out)
+    if not container then return end
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA("Folder") then
+            collectContainerItems(child, out)
+        elseif child:IsA("Model") or child:IsA("BasePart") then
+            table.insert(out, child)
+        end
+    end
+end
+
+local function getObjectPosition(obj)
+    if obj:IsA("BasePart") then
+        return obj.Position
+    end
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then
+            return obj.PrimaryPart.Position
+        end
+        local ok, cf = pcall(obj.GetPivot, obj)
+        if ok and cf then
+            return cf.Position
+        end
+        local part = obj:FindFirstChildWhichIsA("BasePart", true)
+        if part then
+            return part.Position
+        end
+    end
+    return nil
+end
+
+local function getLootValue(obj)
+    local val = tonumber(obj:GetAttribute("Value")) or 0
+    if val <= 0 then
+        local vChild = obj:FindFirstChild("Value") or obj:FindFirstChild("Worth")
+        if vChild and vChild:IsA("ValueBase") then
+            val = tonumber(vChild.Value) or 0
+        end
+    end
+    return val
+end
+
+local function getItemOutlineColor(obj, lootPrints)
+    local val = getLootValue(obj)
+    if val > 0 then
+        if val >= 1000 then
+            return Color3.fromRGB(255, 210, 65)
+        end
+        return Color3.fromRGB(75, 255, 145)
+    end
+    local kind = tostring(obj:GetAttribute("Kind") or "")
+    if SPECIAL_LOOT_KINDS[kind] then
+        return Color3.fromRGB(80, 225, 255)
+    end
+    if obj:GetAttribute("Stashable") == true or obj:GetAttribute("AnyoneLifts") ~= nil or obj:GetAttribute("Weight") ~= nil then
+        return Color3.fromRGB(190, 145, 255)
+    end
+    if lootPrints and lootPrints:FindFirstChild(obj.Name) then
+        return Color3.fromRGB(190, 145, 255)
+    end
+    return nil
+end
+
+local function getViewerPosition()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        return hrp.Position
+    end
+    local cam = workspace.CurrentCamera
+    if cam then
+        return cam.CFrame.Position
+    end
+    return nil
+end
+
+local function clearItemESP()
+    for obj, hl in pairs(activeItemEsp) do
+        if hl and hl.Parent then
+            hl:Destroy()
+        end
+        activeItemEsp[obj] = nil
+    end
+    local lootFolder = workspace:FindFirstChild("Loot")
+    if lootFolder then
+        for _, desc in ipairs(lootFolder:GetDescendants()) do
+            if desc:IsA("Highlight") and desc.Name == "StarCrowItemESP" then
+                desc:Destroy()
+            end
+        end
+    end
+end
+
+local function updateItemESP()
+    if not Config.ESPItemEnabled then return end
+    local lootFolder = workspace:FindFirstChild("Loot")
+    local viewerPos = getViewerPosition()
+    local seen = {}
+    if lootFolder and viewerPos then
+        local lootPrints = ReplicatedStorage:FindFirstChild("LootPrints")
+        local items = {}
+        collectContainerItems(lootFolder, items)
+        for _, obj in ipairs(items) do
+            local outlineColor = getItemOutlineColor(obj, lootPrints)
+            if outlineColor then
+                local pos = getObjectPosition(obj)
+                if pos and (pos - viewerPos).Magnitude <= ITEM_ESP_RANGE then
+                    seen[obj] = true
+                    local hl = activeItemEsp[obj]
+                    if not hl or not hl.Parent or hl.Adornee ~= obj then
+                        if hl and hl.Parent then hl:Destroy() end
+                        hl = obj:FindFirstChild("StarCrowItemESP")
+                        if not hl then
+                            hl = Instance.new("Highlight")
+                            hl.Name = "StarCrowItemESP"
+                            hl.Adornee = obj
+                            hl.FillTransparency = 1
+                            hl.OutlineTransparency = 0
+                            hl.OutlineColor = outlineColor
+                            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                            hl.Parent = obj
+                        end
+                        activeItemEsp[obj] = hl
+                    elseif hl.OutlineColor ~= outlineColor then
+                        hl.OutlineColor = outlineColor
+                    end
+                end
+            end
+        end
+    end
+    for obj, hl in pairs(activeItemEsp) do
+        if not seen[obj] or not obj.Parent then
+            if hl and hl.Parent then hl:Destroy() end
+            activeItemEsp[obj] = nil
+        end
+    end
+end
+
+local espTimer = 0
+RunService.RenderStepped:Connect(function(dt)
+    if not Config.ESPEnabled and not Config.ESPNPCEnabled and not Config.ESPItemEnabled then
+        return
+    end
+    espTimer = espTimer + dt
+    if espTimer < 0.25 then return end
+    espTimer = 0
+    if Config.ESPEnabled then
+        updatePlayerESP()
+    end
+    if Config.ESPNPCEnabled then
+        updateNPCESP()
+    end
+    if Config.ESPItemEnabled then
+        updateItemESP()
+    end
+end)
+
+local function toggleUI()
+    local now = tick()
+    if now - lastToggleTime < 0.25 then return end
+    lastToggleTime = now
+    if not Window then return end
+    if Window.Minimize then
+        pcall(function()
+            Window:Minimize()
+        end)
+    elseif Window.Root then
+        Window.Minimized = not Window.Minimized
+        Window.Root.Visible = not Window.Minimized
+    end
+end
+
+do
+    local LogoGui = Instance.new("ScreenGui")
+    LogoGui.Name = "StarCrowLogoGui"
+    LogoGui.ResetOnSpawn = false
+    LogoGui.DisplayOrder = 10000
+    pcall(function() LogoGui.Parent = game:GetService("CoreGui") end)
+    if not LogoGui.Parent then LogoGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+    local LogoFrame = Instance.new("Frame")
+    LogoFrame.Size = UDim2.new(0, 46, 0, 46)
+    LogoFrame.Position = UDim2.new(0, 10, 0.5, -23)
+    LogoFrame.BackgroundTransparency = 1
+    LogoFrame.BorderSizePixel = 0
+    LogoFrame.Parent = LogoGui
+
+    local logoScale = Instance.new("UIScale", LogoFrame)
+
+    local LogoImg = Instance.new("ImageLabel")
+    LogoImg.Size = UDim2.new(1, 0, 1, 0)
+    LogoImg.Position = UDim2.new(0, 0, 0, 0)
+    LogoImg.BackgroundTransparency = 1
+    LogoImg.Image = "rbxthumb://type=Asset&id=113554983600972&w=420&h=420"
+    LogoImg.ScaleType = Enum.ScaleType.Fit
+    LogoImg.Parent = LogoFrame
+    Instance.new("UICorner", LogoImg).CornerRadius = UDim.new(0.24, 0)
+
+    local LogoBtn = Instance.new("TextButton")
+    LogoBtn.Size = UDim2.new(1, 0, 1, 0)
+    LogoBtn.BackgroundTransparency = 1
+    LogoBtn.Text = ""
+    LogoBtn.ZIndex = 5
+    LogoBtn.Parent = LogoFrame
+
+    LogoBtn.MouseButton1Down:Connect(function()
+        TweenService:Create(logoScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.92 }):Play()
+    end)
+    LogoBtn.MouseButton1Up:Connect(function()
+        TweenService:Create(logoScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end)
+    LogoBtn.MouseLeave:Connect(function()
+        TweenService:Create(logoScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+    end)
+
+    local activeInput, dragStart, startPos, clickStartPos, didDrag = nil, nil, nil, nil, false
+    LogoBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            activeInput = input
+            dragStart = input.Position
+            startPos = LogoFrame.Position
+            clickStartPos = Vector2.new(input.Position.X, input.Position.Y)
+            didDrag = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not activeInput then return end
+        local isMatchingDrag = (input == activeInput) or (activeInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
+        if isMatchingDrag then
+            local delta = input.Position - dragStart
+            if not didDrag and Vector2.new(delta.X, delta.Y).Magnitude >= 8 then
+                didDrag = true
+            end
+            if didDrag then
+                LogoFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if activeInput and input == activeInput then
+            local pos = Vector2.new(input.Position.X, input.Position.Y)
+            local dist = clickStartPos and (pos - clickStartPos).Magnitude or 999
+            local wasDragged = didDrag
+            activeInput = nil
+            dragStart = nil
+            startPos = nil
+            clickStartPos = nil
+            didDrag = false
+            if not wasDragged and dist < 16 then
+                toggleUI()
+            end
+        end
+    end)
+end
+
+Window = Fluent:CreateWindow({
+    Title = "StarCrow Hub",
+    SubTitle = " | Criminal Simulator",
+    TabWidth = 130,
+    Size = UDim2.fromOffset(460, 400),
+    Acrylic = false,
+    Theme = "Amethyst",
+    MinimizeKey = minimizeKey
+})
+
+Fluent.MinimizeKey = minimizeKey
+
+local Tabs = {
+    ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
+    Misc = Window:AddTab({ Title = "Misc", Icon = "wrench" }),
+    Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
+}
+
+Tabs.ESP:AddSection("Players")
+
+Tabs.ESP:AddToggle("ESPPlayersToggle", {
+    Title = "ESP Players",
+    Default = Config.ESPEnabled,
+    Callback = function(Value)
+        Config.ESPEnabled = Value
+        SaveConfig()
+        if Value then
+            updatePlayerESP()
+        else
+            clearPlayerESP()
+        end
+    end
+})
+
+Tabs.ESP:AddSection("World")
+
+Tabs.ESP:AddToggle("ESPNPCToggle", {
+    Title = "ESP NPC",
+    Default = Config.ESPNPCEnabled,
+    Callback = function(Value)
+        Config.ESPNPCEnabled = Value
+        SaveConfig()
+        if Value then
+            updateNPCESP()
+        else
+            clearNPCESP()
+        end
+    end
+})
+
+Tabs.ESP:AddToggle("ESPItemToggle", {
+    Title = "ESP Item",
+    Default = Config.ESPItemEnabled,
+    Callback = function(Value)
+        Config.ESPItemEnabled = Value
+        SaveConfig()
+        if Value then
+            updateItemESP()
+        else
+            clearItemESP()
+        end
+    end
+})
+
+Tabs.Misc:AddSection("Utility")
+
+Tabs.Misc:AddToggle("InstantInteractToggle", {
+    Title = "Instant Interact",
+    Default = Config.InstantInteract,
+    Callback = function(Value)
+        Config.InstantInteract = Value
+        setInstantInteract(Value)
+        SaveConfig()
+    end
+})
+
+Tabs.Settings:AddSection("Keybinds")
+
+Tabs.Settings:AddKeybind("ToggleUIKeybind", {
+    Title = "Minimize UI Keybind",
+    Mode = "Toggle",
+    Default = minimizeKey.Name,
+    ChangedCallback = function(NewKey)
+        local keyCode = resolveKeyCode(NewKey, Enum.KeyCode.RightControl)
+        minimizeKey = keyCode
+        Fluent.MinimizeKey = keyCode
+        Window.MinimizeKey = keyCode
+        Config.MinimizeKey = keyCode.Name
+        SaveConfig()
+    end
+})
+
+if Config.ESPEnabled then
+    task.defer(updatePlayerESP)
+end
+if Config.ESPNPCEnabled then
+    task.defer(updateNPCESP)
+end
+if Config.ESPItemEnabled then
+    task.defer(updateItemESP)
+end
+
+Window:SelectTab(1)
