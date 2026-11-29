@@ -6,7 +6,6 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -17,7 +16,6 @@ local Config = {
     ESPEnabled = false,
     ESPNPCEnabled = false,
     ESPItemEnabled = false,
-    InstantInteract = false,
     MinimizeKey = "RightControl",
 }
 
@@ -78,58 +76,6 @@ end
 local minimizeKey = resolveKeyCode(Config.MinimizeKey, Enum.KeyCode.RightControl)
 local lastToggleTime = 0
 local Window = nil
-
-local originalHoldDurations = setmetatable({}, { __mode = "k" })
-
-local function applyInstantPrompt(prompt)
-    if not prompt or not prompt:IsA("ProximityPrompt") then return end
-    if originalHoldDurations[prompt] == nil then
-        originalHoldDurations[prompt] = prompt.HoldDuration
-    end
-    prompt.HoldDuration = 0
-end
-
-local function setInstantInteract(enabled)
-    if enabled then
-        pcall(function()
-            for _, desc in ipairs(workspace:GetDescendants()) do
-                if desc:IsA("ProximityPrompt") then
-                    applyInstantPrompt(desc)
-                end
-            end
-        end)
-    else
-        for prompt, orig in pairs(originalHoldDurations) do
-            if prompt and prompt.Parent then
-                pcall(function()
-                    prompt.HoldDuration = orig
-                end)
-            end
-            originalHoldDurations[prompt] = nil
-        end
-    end
-end
-
-workspace.DescendantAdded:Connect(function(desc)
-    if Config.InstantInteract and desc:IsA("ProximityPrompt") then
-        task.defer(applyInstantPrompt, desc)
-    end
-end)
-
-ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
-    if not Config.InstantInteract or not prompt or not prompt:IsA("ProximityPrompt") then return end
-    local hadHold = prompt.HoldDuration > 0
-    applyInstantPrompt(prompt)
-    if hadHold and fireproximityprompt then
-        pcall(fireproximityprompt, prompt)
-    end
-end)
-
-if Config.InstantInteract then
-    task.defer(function()
-        setInstantInteract(true)
-    end)
-end
 
 local function clearPlayerESP()
     for _, player in ipairs(Players:GetPlayers()) do
@@ -591,7 +537,6 @@ Fluent.MinimizeKey = minimizeKey
 
 local Tabs = {
     ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
-    Misc = Window:AddTab({ Title = "Misc", Icon = "wrench" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
 
@@ -638,18 +583,6 @@ Tabs.ESP:AddToggle("ESPItemToggle", {
         else
             clearItemESP()
         end
-    end
-})
-
-Tabs.Misc:AddSection("Utility")
-
-Tabs.Misc:AddToggle("InstantInteractToggle", {
-    Title = "Instant Interact",
-    Default = Config.InstantInteract,
-    Callback = function(Value)
-        Config.InstantInteract = Value
-        setInstantInteract(Value)
-        SaveConfig()
     end
 })
 
