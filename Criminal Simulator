@@ -267,6 +267,20 @@ local SPECIAL_LOOT_KINDS = {
 
 local ITEM_ESP_RANGE = 100
 local ITEM_ESP_COLOR = Color3.fromRGB(130, 55, 255)
+local IGNORED_LOOT_WORDS = {
+    rock = true,
+    rocks = true,
+    stone = true,
+    stones = true,
+}
+local IGNORED_LOOT_ATTRS = {
+    "Kind",
+    "Name",
+    "DisplayName",
+    "ItemName",
+    "Title",
+    "Label",
+}
 local activeItemEsp = {}
 
 local function collectContainerItems(container, out)
@@ -311,7 +325,43 @@ local function getLootValue(obj)
     return val
 end
 
+local function hasIgnoredLootWord(text)
+    if type(text) ~= "string" or text == "" then
+        return false
+    end
+    local normalized = text:gsub("(%l)(%u)", "%1 %2"):gsub("(%u)(%u%l)", "%1 %2"):gsub("[^%a]+", " "):lower()
+    for word in normalized:gmatch("%a+") do
+        if IGNORED_LOOT_WORDS[word] then
+            return true
+        end
+    end
+    return false
+end
+
+local function isIgnoredLoot(obj)
+    if hasIgnoredLootWord(obj.Name) then
+        return true
+    end
+    local parent = obj.Parent
+    if parent and parent:IsA("Folder") and parent.Name ~= "Loot" and hasIgnoredLootWord(parent.Name) then
+        return true
+    end
+    for _, attrName in ipairs(IGNORED_LOOT_ATTRS) do
+        if hasIgnoredLootWord(obj:GetAttribute(attrName)) then
+            return true
+        end
+        local child = obj:FindFirstChild(attrName)
+        if child and child:IsA("StringValue") and hasIgnoredLootWord(child.Value) then
+            return true
+        end
+    end
+    return false
+end
+
 local function isLootItem(obj, lootPrints)
+    if isIgnoredLoot(obj) then
+        return false
+    end
     if getLootValue(obj) > 0 then
         return true
     end
@@ -391,6 +441,11 @@ local function updateItemESP()
                     if hl.OutlineColor ~= ITEM_ESP_COLOR then
                         hl.OutlineColor = ITEM_ESP_COLOR
                     end
+                end
+            else
+                local oldHl = obj:FindFirstChild("StarCrowItemESP")
+                if oldHl then
+                    oldHl:Destroy()
                 end
             end
         end
