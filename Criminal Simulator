@@ -266,6 +266,7 @@ local SPECIAL_LOOT_KINDS = {
 }
 
 local ITEM_ESP_RANGE = 100
+local ITEM_ESP_COLOR = Color3.fromRGB(130, 55, 255)
 local activeItemEsp = {}
 
 local function collectContainerItems(container, out)
@@ -310,25 +311,21 @@ local function getLootValue(obj)
     return val
 end
 
-local function getItemOutlineColor(obj, lootPrints)
-    local val = getLootValue(obj)
-    if val > 0 then
-        if val >= 1000 then
-            return Color3.fromRGB(255, 210, 65)
-        end
-        return Color3.fromRGB(75, 255, 145)
+local function isLootItem(obj, lootPrints)
+    if getLootValue(obj) > 0 then
+        return true
     end
     local kind = tostring(obj:GetAttribute("Kind") or "")
     if SPECIAL_LOOT_KINDS[kind] then
-        return Color3.fromRGB(80, 225, 255)
+        return true
     end
     if obj:GetAttribute("Stashable") == true or obj:GetAttribute("AnyoneLifts") ~= nil or obj:GetAttribute("Weight") ~= nil then
-        return Color3.fromRGB(190, 145, 255)
+        return true
     end
     if lootPrints and lootPrints:FindFirstChild(obj.Name) then
-        return Color3.fromRGB(190, 145, 255)
+        return true
     end
-    return nil
+    return false
 end
 
 local function getViewerPosition()
@@ -371,8 +368,7 @@ local function updateItemESP()
         local items = {}
         collectContainerItems(lootFolder, items)
         for _, obj in ipairs(items) do
-            local outlineColor = getItemOutlineColor(obj, lootPrints)
-            if outlineColor then
+            if isLootItem(obj, lootPrints) then
                 local pos = getObjectPosition(obj)
                 if pos and (pos - viewerPos).Magnitude <= ITEM_ESP_RANGE then
                     seen[obj] = true
@@ -386,13 +382,14 @@ local function updateItemESP()
                             hl.Adornee = obj
                             hl.FillTransparency = 1
                             hl.OutlineTransparency = 0
-                            hl.OutlineColor = outlineColor
+                            hl.OutlineColor = ITEM_ESP_COLOR
                             hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                             hl.Parent = obj
                         end
                         activeItemEsp[obj] = hl
-                    elseif hl.OutlineColor ~= outlineColor then
-                        hl.OutlineColor = outlineColor
+                    end
+                    if hl.OutlineColor ~= ITEM_ESP_COLOR then
+                        hl.OutlineColor = ITEM_ESP_COLOR
                     end
                 end
             end
