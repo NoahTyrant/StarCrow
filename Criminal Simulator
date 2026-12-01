@@ -16,6 +16,10 @@ local Config = {
     ESPEnabled = false,
     ESPNPCEnabled = false,
     ESPItemEnabled = false,
+    AimNPCEnabled = false,
+    AimPart = "Head",
+    AimFOVMode = "POV",
+    AimFOV = 90,
     MinimizeKey = "RightControl",
 }
 
@@ -589,6 +593,7 @@ Fluent.MinimizeKey = minimizeKey
 
 local Tabs = {
     ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
+    Combat = Window:AddTab({ Title = "Combat", Icon = "crosshair" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
 
@@ -635,6 +640,126 @@ Tabs.ESP:AddToggle("ESPItemToggle", {
         else
             clearItemESP()
         end
+    end
+})
+
+local fovCircle = nil
+pcall(function()
+    if Drawing and Drawing.new then
+        fovCircle = Drawing.new("Circle")
+        fovCircle.Visible = false
+        fovCircle.Color = Color3.fromRGB(138, 43, 226)
+        fovCircle.Thickness = 1.5
+        fovCircle.NumSides = 64
+        fovCircle.Filled = false
+        fovCircle.Transparency = 0.85
+        fovCircle.Radius = Config.AimFOV
+    end
+end)
+
+local function getTargetPart(npc)
+    if Config.AimPart == "Body" then
+        return npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("UpperTorso") or npc:FindFirstChild("Torso")
+    end
+    return npc:FindFirstChild("Head")
+end
+
+local function getClosestNPCPart()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local bestPart = nil
+    local bestDist = Config.AimFOVMode == "POV" and Config.AimFOV or math.huge
+    for _, folderName in ipairs({ "Npcs", "Guards" }) do
+        local folder = workspace:FindFirstChild(folderName)
+        if folder then
+            for _, npc in ipairs(folder:GetChildren()) do
+                local targetPart = getTargetPart(npc)
+                local hum = npc:FindFirstChildOfClass("Humanoid")
+                if targetPart and hum and hum.Health > 0 and not Players:GetPlayerFromCharacter(npc) then
+                    local screenPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
+                    if onScreen and screenPos.Z > 0 then
+                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                        if dist < bestDist then
+                            bestDist = dist
+                            bestPart = targetPart
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPart
+end
+
+RunService.RenderStepped:Connect(function()
+    local cam = workspace.CurrentCamera
+    if fovCircle and cam then
+        fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+        fovCircle.Radius = Config.AimFOV
+        fovCircle.Visible = Config.AimNPCEnabled and Config.AimFOVMode == "POV"
+    end
+end)
+
+pcall(function()
+    local GunShot = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GunShot"))
+    local oldFire = GunShot.fire
+    GunShot.fire = function(tool)
+        if Config.AimNPCEnabled then
+            local cam = workspace.CurrentCamera
+            local ok, targetPart = pcall(getClosestNPCPart)
+            if cam and ok and targetPart then
+                local oldCFrame = cam.CFrame
+                cam.CFrame = CFrame.lookAt(oldCFrame.Position, targetPart.Position)
+                local res = oldFire(tool)
+                cam.CFrame = oldCFrame
+                return res
+            end
+        end
+        return oldFire(tool)
+    end
+end)
+
+Tabs.Combat:AddSection("Aimbot")
+
+Tabs.Combat:AddToggle("AimNPCHeadToggle", {
+    Title = "Silent Aim NPC",
+    Default = Config.AimNPCEnabled,
+    Callback = function(Value)
+        Config.AimNPCEnabled = Value
+        SaveConfig()
+    end
+})
+
+Tabs.Combat:AddDropdown("AimPartDropdown", {
+    Title = "Aim Part",
+    Values = { "Head", "Body" },
+    Default = Config.AimPart,
+    Callback = function(Value)
+        Config.AimPart = Value
+        SaveConfig()
+    end
+})
+
+Tabs.Combat:AddDropdown("AimPOVModeDropdown", {
+    Title = "POV Mode",
+    Values = { "POV", "No POV" },
+    Default = Config.AimFOVMode,
+    Callback = function(Value)
+        Config.AimFOVMode = Value
+        SaveConfig()
+    end
+})
+
+Tabs.Combat:AddSlider("AimPOVSlider", {
+    Title = "POV Size",
+    Default = Config.AimFOV,
+    Min = 20,
+    Max = 300,
+    Rounding = 0,
+    Callback = function(Value)
+        Config.AimFOV = Value
+        SaveConfig()
     end
 })
 
