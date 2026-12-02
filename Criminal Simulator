@@ -18,7 +18,6 @@ local Config = {
     ESPItemEnabled = false,
     AimNPCEnabled = false,
     AimPart = "Head",
-    AimFOVMode = "POV",
     AimFOV = 90,
     MinimizeKey = "RightControl",
 }
@@ -668,8 +667,12 @@ local function getClosestNPCPart()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
     local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local originPos = root and root.Position or cam.CFrame.Position
     local bestPart = nil
-    local bestDist = Config.AimFOVMode == "POV" and Config.AimFOV or math.huge
+    local bestWorldDist = math.huge
+    local maxScreenDist = Config.AimFOV
     for _, folderName in ipairs({ "Npcs", "Guards" }) do
         local folder = workspace:FindFirstChild(folderName)
         if folder then
@@ -679,10 +682,13 @@ local function getClosestNPCPart()
                 if targetPart and hum and hum.Health > 0 and not Players:GetPlayerFromCharacter(npc) then
                     local screenPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
                     if onScreen and screenPos.Z > 0 then
-                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                        if dist < bestDist then
-                            bestDist = dist
-                            bestPart = targetPart
+                        local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                        if screenDist <= maxScreenDist then
+                            local worldDist = (targetPart.Position - originPos).Magnitude
+                            if worldDist < bestWorldDist then
+                                bestWorldDist = worldDist
+                                bestPart = targetPart
+                            end
                         end
                     end
                 end
@@ -697,7 +703,7 @@ RunService.RenderStepped:Connect(function()
     if fovCircle and cam then
         fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
         fovCircle.Radius = Config.AimFOV
-        fovCircle.Visible = Config.AimNPCEnabled and Config.AimFOVMode == "POV"
+        fovCircle.Visible = Config.AimNPCEnabled
     end
 end)
 
@@ -737,16 +743,6 @@ Tabs.Combat:AddDropdown("AimPartDropdown", {
     Default = Config.AimPart,
     Callback = function(Value)
         Config.AimPart = Value
-        SaveConfig()
-    end
-})
-
-Tabs.Combat:AddDropdown("AimPOVModeDropdown", {
-    Title = "POV Mode",
-    Values = { "POV", "No POV" },
-    Default = Config.AimFOVMode,
-    Callback = function(Value)
-        Config.AimFOVMode = Value
         SaveConfig()
     end
 })
