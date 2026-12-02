@@ -673,7 +673,7 @@ local function getClosestNPCPart()
     local bestPart = nil
     local bestWorldDist = math.huge
     local maxScreenDist = Config.AimFOV
-    for _, folderName in ipairs({ "Npcs", "Guards" }) do
+    for _, folderName in ipairs({ "Npcs", "Guards", "Police" }) do
         local folder = workspace:FindFirstChild(folderName)
         if folder then
             for _, npc in ipairs(folder:GetChildren()) do
