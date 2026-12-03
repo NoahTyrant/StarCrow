@@ -19,6 +19,8 @@ local Config = {
     AimNPCEnabled = false,
     AimPart = "Head",
     AimFOV = 90,
+    FullBrightEnabled = false,
+    UltraFPSBoost = false,
     MinimizeKey = "RightControl",
 }
 
@@ -409,11 +411,6 @@ local function clearItemESP()
             end
         end
     end
-    for _, desc in ipairs(workspace:GetDescendants()) do
-        if desc:IsA("Highlight") and desc.Name == "StarCrowItemESP" then
-            desc:Destroy()
-        end
-    end
 end
 
 local function updateItemESP()
@@ -421,20 +418,12 @@ local function updateItemESP()
     local lootFolder = workspace:FindFirstChild("Loot")
     local viewerPos = getViewerPosition()
     local seenHL = {}
-    if viewerPos then
+    if lootFolder and viewerPos then
         local lootPrints = ReplicatedStorage:FindFirstChild("LootPrints")
         local items = {}
-        if lootFolder then
-            collectContainerItems(lootFolder, items)
-        end
-        for _, desc in ipairs(workspace:GetDescendants()) do
-            if desc:IsA("Model") and desc.Name == "Safe" then
-                table.insert(items, desc)
-            end
-        end
+        collectContainerItems(lootFolder, items)
         for _, obj in ipairs(items) do
-            local isSafe = obj:IsA("Model") and obj.Name == "Safe"
-            if isSafe or isLootItem(obj, lootPrints) then
+            if isLootItem(obj, lootPrints) then
                 local pos = getObjectPosition(obj)
                 if pos and (pos - viewerPos).Magnitude <= ITEM_ESP_RANGE then
                     seenHL[obj] = true
@@ -480,7 +469,7 @@ RunService.RenderStepped:Connect(function(dt)
         return
     end
     espTimer = espTimer + dt
-    if espTimer < 0.25 then return end
+    if espTimer < 0.6 then return end
     espTimer = 0
     if Config.ESPEnabled then
         updatePlayerESP()
@@ -606,6 +595,7 @@ Fluent.MinimizeKey = minimizeKey
 local Tabs = {
     ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
     Combat = Window:AddTab({ Title = "Combat", Icon = "crosshair" }),
+    Misc = Window:AddTab({ Title = "Misc", Icon = "wrench" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
 
@@ -739,7 +729,7 @@ pcall(function()
     end
 end)
 
-Tabs.Combat:AddSection("Aimbot")
+Tabs.Combat:AddSection("Silent Aim")
 
 Tabs.Combat:AddToggle("AimNPCHeadToggle", {
     Title = "Silent Aim NPC",
@@ -772,6 +762,265 @@ Tabs.Combat:AddSlider("AimPOVSlider", {
     end
 })
 
+local Lighting = game:GetService("Lighting")
+local savedLighting = nil
+
+local function applyFullBright(state)
+    if state then
+        if not savedLighting then
+            savedLighting = {
+                Brightness = Lighting.Brightness,
+                ClockTime = Lighting.ClockTime,
+                FogEnd = Lighting.FogEnd,
+                GlobalShadows = Lighting.GlobalShadows,
+                OutdoorAmbient = Lighting.OutdoorAmbient,
+            }
+        end
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+    elseif savedLighting then
+        Lighting.Brightness = savedLighting.Brightness
+        Lighting.ClockTime = savedLighting.ClockTime
+        Lighting.FogEnd = savedLighting.FogEnd
+        Lighting.GlobalShadows = savedLighting.GlobalShadows
+        Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient
+        savedLighting = nil
+    end
+end
+
+Lighting.Changed:Connect(function()
+    if Config.FullBrightEnabled then
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+    end
+end)
+
+Tabs.Misc:AddSection("Visual")
+
+Tabs.Misc:AddToggle("FullBrightToggle", {
+    Title = "Full Bright",
+    Default = Config.FullBrightEnabled,
+    Callback = function(Value)
+        Config.FullBrightEnabled = Value
+        SaveConfig()
+        applyFullBright(Value)
+    end
+})
+
+local savedUltraProps = {}
+local ultraConns = {}
+local ultraGeneration = 0
+local NIL_MARKER = newproxy(false)
+
+local function RecordAndSet(inst, prop, val)
+    pcall(function()
+        local cur = inst[prop]
+        if cur == val then return end
+        local t = savedUltraProps[inst]
+        if not t then
+            t = {}
+            savedUltraProps[inst] = t
+        end
+        if t[prop] == nil then
+            t[prop] = cur ~= nil and cur or NIL_MARKER
+        end
+        inst[prop] = val
+    end)
+end
+
+local function DisconnectUltraConns()
+    for _, c in ipairs(ultraConns) do
+        pcall(function()
+            c:Disconnect()
+        end)
+    end
+    table.clear(ultraConns)
+end
+
+local function IsStarCrowManaged(inst)
+    local n = tostring(inst and inst.Name or "")
+    return string.sub(n, 1, 8) == "StarCrow"
+end
+
+local function ApplyUltraToInstance(inst)
+    if not inst or IsStarCrowManaged(inst) then
+        return
+    end
+    if inst:IsA("BasePart") then
+        RecordAndSet(inst, "Material", Enum.Material.SmoothPlastic)
+        RecordAndSet(inst, "Reflectance", 0)
+        RecordAndSet(inst, "CastShadow", false)
+        RecordAndSet(inst, "MaterialVariant", "")
+        if inst:IsA("MeshPart") then
+            RecordAndSet(inst, "TextureID", "")
+        end
+    elseif inst:IsA("SpecialMesh") then
+        RecordAndSet(inst, "TextureId", "")
+        RecordAndSet(inst, "VertexColor", Vector3.new(1, 1, 1))
+    elseif inst:IsA("Decal") or inst:IsA("Texture") then
+        RecordAndSet(inst, "Transparency", 1)
+        RecordAndSet(inst, "Texture", "")
+    elseif inst:IsA("SurfaceAppearance") then
+        RecordAndSet(inst, "Parent", nil)
+    elseif inst:IsA("Sky") then
+        RecordAndSet(inst, "SkyboxBk", "")
+        RecordAndSet(inst, "SkyboxDn", "")
+        RecordAndSet(inst, "SkyboxFt", "")
+        RecordAndSet(inst, "SkyboxLf", "")
+        RecordAndSet(inst, "SkyboxRt", "")
+        RecordAndSet(inst, "SkyboxUp", "")
+        RecordAndSet(inst, "CelestialBodiesShown", false)
+    elseif
+        inst:IsA("ParticleEmitter")
+        or inst:IsA("Trail")
+        or inst:IsA("Beam")
+        or inst:IsA("Smoke")
+        or inst:IsA("Fire")
+        or inst:IsA("Sparkles")
+        or inst:IsA("Highlight")
+        or inst:IsA("Light")
+        or inst:IsA("PostEffect")
+    then
+        RecordAndSet(inst, "Enabled", false)
+    elseif inst:IsA("Atmosphere") or inst:IsA("Clouds") then
+        RecordAndSet(inst, "Parent", nil)
+    elseif inst:IsA("Explosion") then
+        RecordAndSet(inst, "Visible", false)
+    end
+end
+
+local function RestoreUltraFPSBoost()
+    ultraGeneration = ultraGeneration + 1
+    local myGen = ultraGeneration
+    DisconnectUltraConns()
+    task.spawn(function()
+        local count = 0
+        for inst, props in pairs(savedUltraProps) do
+            if myGen ~= ultraGeneration then
+                return
+            end
+            if inst then
+                if props.Parent ~= nil then
+                    local pVal = props.Parent ~= NIL_MARKER and props.Parent or nil
+                    pcall(function()
+                        inst.Parent = pVal
+                    end)
+                end
+                for prop, orig in pairs(props) do
+                    if prop ~= "Parent" then
+                        local rVal = orig ~= NIL_MARKER and orig or nil
+                        pcall(function()
+                            inst[prop] = rVal
+                        end)
+                    end
+                end
+            end
+            savedUltraProps[inst] = nil
+            count = count + 1
+            if count % 350 == 0 then
+                task.wait()
+            end
+        end
+        pcall(function()
+            local s = settings()
+            s.Rendering.QualityLevel = Enum.QualityLevel.Automatic
+        end)
+        if Config.FullBrightEnabled then
+            pcall(applyFullBright, true)
+        end
+    end)
+end
+
+local function EnableUltraFPSBoost()
+    ultraGeneration = ultraGeneration + 1
+    local myGen = ultraGeneration
+    DisconnectUltraConns()
+    task.spawn(function()
+        pcall(function()
+            if setfpscap then
+                setfpscap(999)
+            end
+        end)
+        pcall(function()
+            local s = settings()
+            s.Rendering.QualityLevel = Enum.QualityLevel.Level01
+            s.Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
+        end)
+        RecordAndSet(Lighting, "GlobalShadows", false)
+        RecordAndSet(Lighting, "FogEnd", 9e9)
+        RecordAndSet(Lighting, "FogStart", 9e9)
+        RecordAndSet(Lighting, "ShadowSoftness", 0)
+        RecordAndSet(Lighting, "EnvironmentDiffuseScale", 0)
+        RecordAndSet(Lighting, "EnvironmentSpecularScale", 0)
+
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            RecordAndSet(terrain, "Decoration", false)
+            RecordAndSet(terrain, "WaterWaveSize", 0)
+            RecordAndSet(terrain, "WaterWaveSpeed", 0)
+            RecordAndSet(terrain, "WaterReflectance", 0)
+            RecordAndSet(terrain, "WaterTransparency", 1)
+            RecordAndSet(terrain, "WaterColor", Color3.fromRGB(245, 245, 245))
+        end
+
+        local function WatchContainer(container)
+            table.insert(
+                ultraConns,
+                container.DescendantAdded:Connect(function(child)
+                    if Config.UltraFPSBoost and myGen == ultraGeneration then
+                        task.defer(function()
+                            if Config.UltraFPSBoost then
+                                pcall(ApplyUltraToInstance, child)
+                            end
+                        end)
+                    end
+                end)
+            )
+        end
+
+        WatchContainer(workspace)
+        WatchContainer(Lighting)
+
+        local count = 0
+        for _, container in ipairs({ Lighting, workspace }) do
+            for _, desc in ipairs(container:GetDescendants()) do
+                if myGen ~= ultraGeneration or not Config.UltraFPSBoost then
+                    return
+                end
+                pcall(ApplyUltraToInstance, desc)
+                count = count + 1
+                if count % 300 == 0 then
+                    task.wait()
+                end
+            end
+        end
+
+        pcall(function()
+            collectgarbage("collect")
+        end)
+    end)
+end
+
+Tabs.Misc:AddToggle("UltraFPSBoostToggle", {
+    Title = "Ultra FPS Boost",
+    Default = Config.UltraFPSBoost,
+    Callback = function(Value)
+        Config.UltraFPSBoost = Value
+        SaveConfig()
+        if Value then
+            EnableUltraFPSBoost()
+        else
+            RestoreUltraFPSBoost()
+        end
+    end
+})
+
 Tabs.Settings:AddSection("Keybinds")
 
 Tabs.Settings:AddKeybind("ToggleUIKeybind", {
@@ -796,6 +1045,12 @@ if Config.ESPNPCEnabled then
 end
 if Config.ESPItemEnabled then
     task.defer(updateItemESP)
+end
+if Config.FullBrightEnabled then
+    task.defer(applyFullBright, true)
+end
+if Config.UltraFPSBoost then
+    task.defer(EnableUltraFPSBoost)
 end
 
 Window:SelectTab(1)
