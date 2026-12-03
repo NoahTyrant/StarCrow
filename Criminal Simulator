@@ -409,35 +409,22 @@ local function clearItemESP()
             end
         end
     end
-    for _, desc in ipairs(workspace:GetDescendants()) do
-        if desc:IsA("Highlight") and desc.Name == "StarCrowItemESP" then
-            desc:Destroy()
-        end
-    end
 end
 
 local function updateItemESP()
     if not Config.ESPItemEnabled then return end
     local lootFolder = workspace:FindFirstChild("Loot")
     local viewerPos = getViewerPosition()
-    local seenHL = {}
-    if viewerPos then
+    local seen = {}
+    if lootFolder and viewerPos then
         local lootPrints = ReplicatedStorage:FindFirstChild("LootPrints")
         local items = {}
-        if lootFolder then
-            collectContainerItems(lootFolder, items)
-        end
-        for _, desc in ipairs(workspace:GetDescendants()) do
-            if desc:IsA("Model") and desc.Name == "Safe" then
-                table.insert(items, desc)
-            end
-        end
+        collectContainerItems(lootFolder, items)
         for _, obj in ipairs(items) do
-            local isSafe = obj:IsA("Model") and obj.Name == "Safe"
-            if isSafe or isLootItem(obj, lootPrints) then
+            if isLootItem(obj, lootPrints) then
                 local pos = getObjectPosition(obj)
                 if pos and (pos - viewerPos).Magnitude <= ITEM_ESP_RANGE then
-                    seenHL[obj] = true
+                    seen[obj] = true
                     local hl = activeItemEsp[obj]
                     if not hl or not hl.Parent or hl.Adornee ~= obj then
                         if hl and hl.Parent then hl:Destroy() end
@@ -467,7 +454,7 @@ local function updateItemESP()
         end
     end
     for obj, hl in pairs(activeItemEsp) do
-        if not seenHL[obj] or not obj.Parent then
+        if not seen[obj] or not obj.Parent then
             if hl and hl.Parent then hl:Destroy() end
             activeItemEsp[obj] = nil
         end
