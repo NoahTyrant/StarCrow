@@ -84,9 +84,6 @@ LoadConfig()
 
 local isResetting = false
 local arrivedAtFinal = false
-local collectedBurgerCount = 0
-local collectedGingerCount = 0
-local updateCounterGui = nil
 local updateSpeedLabel = nil
 
 local function isAuraActive()
@@ -376,43 +373,6 @@ local targetItems = {
     ["LargeGingerbreadMan"] = true
 }
 local itemQueue = {}
-
-local function hookItemNotification(obj)
-    if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-        local function checkText()
-            local text = string.lower(obj.Text or "")
-            if string.find(text, "gain") or string.find(text, "+") then
-                local gain = string.match(text, "%+([%d,]+)")
-                local num = (gain and tonumber((string.gsub(gain, ",", "")))) or 1
-                if string.find(text, "burger") then
-                    collectedBurgerCount = collectedBurgerCount + num
-                    if updateCounterGui then
-                        updateCounterGui()
-                    end
-                elseif string.find(text, "ginger") or string.find(text, "gingies") or string.find(text, "gingy") then
-                    collectedGingerCount = collectedGingerCount + num
-                    if updateCounterGui then
-                        updateCounterGui()
-                    end
-                end
-            end
-        end
-        checkText()
-        obj:GetPropertyChangedSignal("Text"):Connect(checkText)
-    end
-end
-
-local function hookGuiContainer(container)
-    if not container then return end
-    for _, desc in ipairs(container:GetDescendants()) do
-        hookItemNotification(desc)
-    end
-    container.DescendantAdded:Connect(hookItemNotification)
-end
-
-pcall(function()
-    hookGuiContainer(game:GetService("CoreGui"))
-end)
 
 local function isItemEquipped(obj)
     local ancestor = obj.Parent
@@ -839,7 +799,7 @@ pcall(function() FloatGui.Parent = game:GetService("CoreGui") end)
 if not FloatGui.Parent then FloatGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 210, 0, 72)
+MainFrame.Size = UDim2.new(0, 210, 0, 54)
 MainFrame.Position = UDim2.new(0.5, -105, 0.1, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(18, 16, 28)
 MainFrame.BorderSizePixel = 0
@@ -873,19 +833,9 @@ TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.TextSize = 12
 TitleLabel.Parent = MainFrame
 
-local CounterLabel = Instance.new("TextLabel")
-CounterLabel.Size = UDim2.new(1, 0, 0, 16)
-CounterLabel.Position = UDim2.new(0, 0, 0, 22)
-CounterLabel.BackgroundTransparency = 1
-CounterLabel.Text = "Burger: 0 | Ginger: 0"
-CounterLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-CounterLabel.Font = Enum.Font.GothamMedium
-CounterLabel.TextSize = 11
-CounterLabel.Parent = MainFrame
-
 local TweenSpeedLabel = Instance.new("TextLabel")
 TweenSpeedLabel.Size = UDim2.new(0, 136, 0, 20)
-TweenSpeedLabel.Position = UDim2.new(0, 8, 0, 45)
+TweenSpeedLabel.Position = UDim2.new(0, 8, 0, 26)
 TweenSpeedLabel.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
 TweenSpeedLabel.BorderSizePixel = 0
 TweenSpeedLabel.Text = "Tween Speed: " .. tostring(Config.TweenSpeed)
@@ -897,7 +847,7 @@ Instance.new("UICorner", TweenSpeedLabel).CornerRadius = UDim.new(0, 4)
 
 local MinusBtn = Instance.new("TextButton")
 MinusBtn.Size = UDim2.new(0, 24, 0, 20)
-MinusBtn.Position = UDim2.new(1, -56, 0, 45)
+MinusBtn.Position = UDim2.new(1, -56, 0, 26)
 MinusBtn.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
 MinusBtn.Text = "-"
 MinusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -908,7 +858,7 @@ Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
 
 local PlusBtn = Instance.new("TextButton")
 PlusBtn.Size = UDim2.new(0, 24, 0, 20)
-PlusBtn.Position = UDim2.new(1, -28, 0, 45)
+PlusBtn.Position = UDim2.new(1, -28, 0, 26)
 PlusBtn.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
 PlusBtn.Text = "+"
 PlusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -936,10 +886,6 @@ PlusBtn.MouseButton1Click:Connect(function()
     SaveConfig()
     updateSpeedLabel()
 end)
-
-updateCounterGui = function()
-    CounterLabel.Text = "Burger: " .. tostring(collectedBurgerCount) .. " | Ginger: " .. tostring(collectedGingerCount)
-end
 
 do
     local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
