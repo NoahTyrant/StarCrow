@@ -313,33 +313,6 @@ end)
 
 local targetItems = { ["Burger"] = true, ["GoldenBurger"] = true, ["DiamondBurger"] = true }
 local itemQueue = {}
-local collectedBurgerCount = 0
-
-local function hookBurgerNotification(obj)
-    if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-        local function checkText()
-            local text = string.lower(obj.Text or "")
-            if string.find(text, "burger") and (string.find(text, "gain") or string.find(text, "+")) then
-                local gain = string.match(text, "%+(%d+)")
-                local num = tonumber(gain) or 1
-                collectedBurgerCount = collectedBurgerCount + num
-            end
-        end
-        checkText()
-        obj:GetPropertyChangedSignal("Text"):Connect(checkText)
-    end
-end
-
-local function hookGuiContainer(container)
-    if not container then return end
-    for _, desc in ipairs(container:GetDescendants()) do
-        hookBurgerNotification(desc)
-    end
-    container.DescendantAdded:Connect(hookBurgerNotification)
-end
-
-pcall(function() hookGuiContainer(CoreGui) end)
-pcall(function() hookGuiContainer(LocalPlayer:WaitForChild("PlayerGui")) end)
 
 local function isItemEquipped(obj)
     local ancestor = obj.Parent
@@ -663,17 +636,6 @@ StatusLabel.TextSize = 10
 StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 StatusLabel.Parent = MainFrame
 
-local CounterLabel = Instance.new("TextLabel")
-CounterLabel.LayoutOrder = 3
-CounterLabel.Size = UDim2.new(1, 0, 0, 15)
-CounterLabel.BackgroundTransparency = 1
-CounterLabel.Text = "Burgers: 0"
-CounterLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-CounterLabel.Font = Enum.Font.GothamMedium
-CounterLabel.TextSize = 10
-CounterLabel.TextXAlignment = Enum.TextXAlignment.Left
-CounterLabel.Parent = MainFrame
-
 local function createTimerRow(layoutOrder, initialText)
     local row = Instance.new("Frame")
     row.LayoutOrder = layoutOrder
@@ -718,8 +680,8 @@ local function createTimerRow(layoutOrder, initialText)
     return label, minusBtn, plusBtn
 end
 
-local ResetTimerLabel, MinusBtn, PlusBtn = createTimerRow(4, "Reset in: 10:00")
-local TpWinTimerLabel, TpWinMinusBtn, TpWinPlusBtn = createTimerRow(5, "TP Win: 0s")
+local ResetTimerLabel, MinusBtn, PlusBtn = createTimerRow(3, "Reset in: 10:00")
+local TpWinTimerLabel, TpWinMinusBtn, TpWinPlusBtn = createTimerRow(4, "TP Win: 0s")
 
 local function updateTimerLabel()
     local remaining = math.max(0, math.floor(nextResetTick - tick()))
@@ -788,7 +750,6 @@ task.spawn(function()
         else
             StatusLabel.Text = "Status: " .. statusText
         end
-        CounterLabel.Text = "Burgers: " .. tostring(collectedBurgerCount)
         updateTimerLabel()
         updateTpWinLabel()
     end
