@@ -32,6 +32,7 @@ local Config = {
     FastAttackEnabled = false,
     FastAttackMultiplier = 10,
     BringBurger = false,
+    BringGinger = false,
     BringMana = false,
     BringGreaterMana = false,
     BringHeal = false,
@@ -864,9 +865,11 @@ task.spawn(function()
 end)
 
 local targetItems = { ["Burger"] = true, ["GoldenBurger"] = true, ["DiamondBurger"] = true }
+local targetGingers = { ["SmallGingerbreadMan"] = true, ["MediumGingerbreadMan"] = true, ["LargeGingerbreadMan"] = true }
 local burgerColors = { ["Burger"] = Color3.fromRGB(205, 133, 63), ["GoldenBurger"] = Color3.fromRGB(255, 215, 0), ["DiamondBurger"] = Color3.fromRGB(0, 255, 255) }
 
 local itemQueue = {}
+local gingerQueue = {}
 local activeBurgers = {}
 local manaQueue = {}
 local greaterManaQueue = {}
@@ -1205,13 +1208,48 @@ local function isValidPotion(obj)
     return true
 end
 
-local function setupPotionPrompt(obj)
+local function setupItemPrompt(obj)
     for _, p in ipairs(obj:GetDescendants()) do
         if p:IsA("ProximityPrompt") then
             p.RequiresLineOfSight = false
             if p.MaxActivationDistance < 25 then
                 p.MaxActivationDistance = 25
             end
+        end
+    end
+end
+
+local function isValidGinger(obj)
+    if not (obj and obj.Parent and targetGingers[obj.Name]) then return false end
+    if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return false end
+    if not obj:IsDescendantOf(workspace) then return false end
+    if obj:FindFirstAncestor("Spawners") or obj:FindFirstAncestor("Spawner") then return false end
+    if obj:FindFirstAncestor("FloatingCastle") then return false end
+    if obj:FindFirstAncestor("Drops") or obj:FindFirstAncestor("Drops-Shiny") then return false end
+    local map = workspace:FindFirstChild("Map")
+    if map and obj:IsDescendantOf(map) then return false end
+    if isItemEquipped(obj) then return false end
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health > 0 then return false end
+    local p = obj.Parent
+    if p and string.find(string.lower(p.Name), "spawn") then return false end
+    return true
+end
+
+local function addGingerToQueue(obj)
+    if not targetGingers[obj.Name] then return end
+    if not isValidGinger(obj) then return end
+    for _, v in ipairs(gingerQueue) do
+        if v == obj then return end
+    end
+    table.insert(gingerQueue, obj)
+    setupItemPrompt(obj)
+end
+
+local function scanAllGingers()
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if targetGingers[obj.Name] then
+            addGingerToQueue(obj)
         end
     end
 end
@@ -1235,7 +1273,7 @@ local function addPotionToQueue(obj)
             if v == obj then return end
         end
         table.insert(q, obj)
-        setupPotionPrompt(obj)
+        setupItemPrompt(obj)
     end
 end
 
@@ -1252,10 +1290,29 @@ local function scanAllPotions()
 end
 
 scanAllPotions()
+if Config.BringGinger then
+    scanAllGingers()
+end
 
 workspace.DescendantAdded:Connect(function(obj)
     if targetPotions[obj.Name] then
         addPotionToQueue(obj)
+    elseif targetGingers[obj.Name] then
+        task.spawn(function()
+            task.wait(0.15)
+            if not obj.Parent then return end
+            if isValidGinger(obj) then
+                addGingerToQueue(obj)
+            else
+                local hum = obj:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    hum.Died:Once(function()
+                        task.wait(0.1)
+                        addGingerToQueue(obj)
+                    end)
+                end
+            end
+        end)
     end
 end)
 
@@ -1275,12 +1332,14 @@ task.spawn(function()
                 for _, obj in ipairs(workspace:GetChildren()) do
                     if targetItems[obj.Name] then addToQueue(obj) end
                     if targetPotions[obj.Name] then addPotionToQueue(obj) end
+                    if targetGingers[obj.Name] then addGingerToQueue(obj) end
                 end
                 local m = workspace:FindFirstChild("Models")
                 if m then
                     for _, obj in ipairs(m:GetChildren()) do
                         if targetItems[obj.Name] then addToQueue(obj) end
                         if targetPotions[obj.Name] then addPotionToQueue(obj) end
+                        if targetGingers[obj.Name] then addGingerToQueue(obj) end
                     end
                 end
             end)
@@ -1289,11 +1348,11 @@ task.spawn(function()
 end)
 
 local function bringItemToPlayer(item, targetCFrame, camPos)
-    local targetPart = (item:IsA("Model") or item:IsA("Tool")) and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) or (item:IsA("BasePart") and item)
+    local targetPart = (item:IsA("Model") or item:IsA("Tool")) and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)) or (item:IsA("BasePart") and item)
     if targetPart and (camPos - targetPart.Position).Magnitude <= 1000 then
         if item:IsA("Model") or item:IsA("Tool") then
             item:PivotTo(targetCFrame)
-            for _, p in ipairs(item:GetChildren()) do
+            for _, p in ipairs(item:GetDescendants()) do
                 if p:IsA("BasePart") then
                     p.CanCollide = false
                     p.AssemblyLinearVelocity = Vector3.zero
@@ -1309,89 +1368,57 @@ local function bringItemToPlayer(item, targetCFrame, camPos)
     end
 end
 
+local function processBringQueue(queue, validator, targetCFrame, camPos)
+    for i = #queue, 1, -1 do
+        local item = queue[i]
+        if not validator(item) then
+            table.remove(queue, i)
+        else
+            bringItemToPlayer(item, targetCFrame, camPos)
+        end
+    end
+end
+
 RunService.RenderStepped:Connect(function()
-    local anyEnabled = Config.BringBurger or Config.BringMana or Config.BringGreaterMana or Config.BringHeal or Config.BringGreaterHeal or Config.BringSpeed or Config.BringVitality
+    local anyEnabled = Config.BringBurger or Config.BringGinger or Config.BringMana or Config.BringGreaterMana or Config.BringHeal or Config.BringGreaterHeal or Config.BringSpeed or Config.BringVitality
     if not anyEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
 
     local dist = 6
-    local targetCFrame = Camera.CFrame * CFrame.new(0, 0, -dist)
-    local camPos = Camera.CFrame.Position
+    local targetCFrame = cam.CFrame * CFrame.new(0, 0, -dist)
+    local camPos = cam.CFrame.Position
 
     if Config.BringBurger then
-        for i = #itemQueue, 1, -1 do
-            local item = itemQueue[i]
-            if not isValidBurger(item) then
-                table.remove(itemQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(itemQueue, isValidBurger, targetCFrame, camPos)
+    end
+
+    if Config.BringGinger then
+        processBringQueue(gingerQueue, isValidGinger, targetCFrame, camPos)
     end
 
     if Config.BringMana then
-        for i = #manaQueue, 1, -1 do
-            local item = manaQueue[i]
-            if not isValidPotion(item) then
-                table.remove(manaQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(manaQueue, isValidPotion, targetCFrame, camPos)
     end
 
     if Config.BringGreaterMana then
-        for i = #greaterManaQueue, 1, -1 do
-            local item = greaterManaQueue[i]
-            if not isValidPotion(item) then
-                table.remove(greaterManaQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(greaterManaQueue, isValidPotion, targetCFrame, camPos)
     end
 
     if Config.BringHeal then
-        for i = #healQueue, 1, -1 do
-            local item = healQueue[i]
-            if not isValidPotion(item) then
-                table.remove(healQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(healQueue, isValidPotion, targetCFrame, camPos)
     end
 
     if Config.BringGreaterHeal then
-        for i = #greaterHealQueue, 1, -1 do
-            local item = greaterHealQueue[i]
-            if not isValidPotion(item) then
-                table.remove(greaterHealQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(greaterHealQueue, isValidPotion, targetCFrame, camPos)
     end
 
     if Config.BringSpeed then
-        for i = #speedQueue, 1, -1 do
-            local item = speedQueue[i]
-            if not isValidPotion(item) then
-                table.remove(speedQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(speedQueue, isValidPotion, targetCFrame, camPos)
     end
 
     if Config.BringVitality then
-        for i = #vitalityQueue, 1, -1 do
-            local item = vitalityQueue[i]
-            if not isValidPotion(item) then
-                table.remove(vitalityQueue, i)
-            else
-                bringItemToPlayer(item, targetCFrame, camPos)
-            end
-        end
+        processBringQueue(vitalityQueue, isValidPotion, targetCFrame, camPos)
     end
 end)
 
@@ -2361,7 +2388,7 @@ Tabs.Item:AddDropdown("BringRarityDropdown", {
     end
 })
 
-Tabs.Item:AddSection("Burgers & Potions")
+Tabs.Item:AddSection("Burgers, Ginger & Potions")
 
 BringBurgerToggleObj = Tabs.Item:AddToggle("BringBurgerToggle", {
     Title = "Bring Burger",
@@ -2379,6 +2406,16 @@ BringBurgerToggleObj = Tabs.Item:AddToggle("BringBurgerToggle", {
                 end
             end
         end
+        SaveConfig()
+    end
+})
+
+Tabs.Item:AddToggle("BringGingerToggle", {
+    Title = "Bring Ginger",
+    Default = Config.BringGinger,
+    Callback = function(Value)
+        Config.BringGinger = Value
+        if Value then scanAllGingers() end
         SaveConfig()
     end
 })
