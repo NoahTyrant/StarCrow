@@ -16,6 +16,8 @@ local Config = {
     ESPEnabled = false,
     ESPNPCEnabled = false,
     ESPItemEnabled = false,
+    ESPItemNameEnabled = false,
+    ESPSafeEnabled = false,
     AimNPCEnabled = false,
     AimPart = "Head",
     AimFOV = 90,
@@ -26,11 +28,22 @@ local Config = {
 
 local SAVE_FOLDER = "StarCrowHub"
 local SAVE_FILE = SAVE_FOLDER .. "/Criminal Simulator.json"
+local saveToken = 0
 
-local function SaveConfig()
+local function SaveConfigNow()
     pcall(function()
         if not isfolder(SAVE_FOLDER) then makefolder(SAVE_FOLDER) end
         writefile(SAVE_FILE, HttpService:JSONEncode(Config))
+    end)
+end
+
+local function SaveConfig()
+    saveToken = saveToken + 1
+    local myToken = saveToken
+    task.delay(0.25, function()
+        if myToken == saveToken then
+            SaveConfigNow()
+        end
     end)
 end
 
@@ -57,7 +70,7 @@ local function LoadConfig()
         end
     end)
     if shouldSaveMigration then
-        SaveConfig()
+        SaveConfigNow()
     end
 end
 
@@ -177,7 +190,44 @@ local NPC_FOLDER_COLORS = {
     Npcs = Color3.fromRGB(255, 225, 85),
 }
 
+local MAX_NPC_HIGHLIGHTS = 22
 local activeNpcEsp = {}
+local scratchNpcModels = {}
+local scratchNpcCandidates = {}
+local scratchNpcSeen = {}
+
+local function getViewerPosition()
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        return hrp.Position
+    end
+    local cam = workspace.CurrentCamera
+    if cam then
+        return cam.CFrame.Position
+    end
+    return nil
+end
+
+local function getObjectPosition(obj)
+    if obj:IsA("BasePart") then
+        return obj.Position
+    end
+    if obj:IsA("Model") then
+        if obj.PrimaryPart then
+            return obj.PrimaryPart.Position
+        end
+        local ok, cf = pcall(obj.GetPivot, obj)
+        if ok and cf then
+            return cf.Position
+        end
+        local part = obj:FindFirstChildWhichIsA("BasePart", true)
+        if part then
+            return part.Position
+        end
+    end
+    return nil
+end
 
 local function clearNPCESP()
     for npc, hl in pairs(activeNpcEsp) do
@@ -209,48 +259,79 @@ local function collectModelsFromContainer(container, out)
     end
 end
 
+local function sortNpcByDist(a, b)
+    return a.dist < b.dist
+end
+
+local function applyNpcHighlight(npc, outlineColor)
+    scratchNpcSeen[npc] = true
+    local hl = activeNpcEsp[npc]
+    if not hl or not hl.Parent or hl.Adornee ~= npc then
+        if hl and hl.Parent then hl:Destroy() end
+        hl = npc:FindFirstChild("StarCrowNPCESP")
+        if not hl then
+            hl = Instance.new("Highlight")
+            hl.Name = "StarCrowNPCESP"
+            hl.Adornee = npc
+            hl.FillTransparency = 1
+            hl.OutlineTransparency = 0
+            hl.OutlineColor = outlineColor
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = npc
+        end
+        activeNpcEsp[npc] = hl
+    elseif hl.OutlineColor ~= outlineColor then
+        hl.OutlineColor = outlineColor
+    end
+end
+
 local function updateNPCESP()
     if not Config.ESPNPCEnabled then return end
-    local seen = {}
+    table.clear(scratchNpcSeen)
+    table.clear(scratchNpcCandidates)
+    local viewerPos = getViewerPosition()
+    local count = 0
     for folderName, outlineColor in pairs(NPC_FOLDER_COLORS) do
         local folder = workspace:FindFirstChild(folderName)
         if folder then
-            local models = {}
-            collectModelsFromContainer(folder, models)
-            for _, npc in ipairs(models) do
+            table.clear(scratchNpcModels)
+            collectModelsFromContainer(folder, scratchNpcModels)
+            for _, npc in ipairs(scratchNpcModels) do
                 if not Players:GetPlayerFromCharacter(npc) then
                     local hum = npc:FindFirstChildOfClass("Humanoid")
                     if not hum or hum.Health > 0 then
-                        seen[npc] = true
-                        local hl = activeNpcEsp[npc]
-                        if not hl or not hl.Parent or hl.Adornee ~= npc then
-                            if hl and hl.Parent then hl:Destroy() end
-                            hl = npc:FindFirstChild("StarCrowNPCESP")
-                            if not hl then
-                                hl = Instance.new("Highlight")
-                                hl.Name = "StarCrowNPCESP"
-                                hl.Adornee = npc
-                                hl.FillTransparency = 1
-                                hl.OutlineTransparency = 0
-                                hl.OutlineColor = outlineColor
-                                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                                hl.Parent = npc
-                            end
-                            activeNpcEsp[npc] = hl
-                        elseif hl.OutlineColor ~= outlineColor then
-                            hl.OutlineColor = outlineColor
+                        local dist = 0
+                        if viewerPos then
+                            local root = npc:FindFirstChild("HumanoidRootPart") or npc.PrimaryPart
+                            local pos = root and root.Position or getObjectPosition(npc)
+                            dist = pos and (pos - viewerPos).Magnitude or math.huge
                         end
+                        count = count + 1
+                        scratchNpcCandidates[count] = {
+                            npc = npc,
+                            color = outlineColor,
+                            dist = dist,
+                        }
                     end
                 end
             end
         end
     end
+    if count > MAX_NPC_HIGHLIGHTS then
+        table.sort(scratchNpcCandidates, sortNpcByDist)
+        count = MAX_NPC_HIGHLIGHTS
+    end
+    for i = 1, count do
+        local entry = scratchNpcCandidates[i]
+        applyNpcHighlight(entry.npc, entry.color)
+    end
     for npc, hl in pairs(activeNpcEsp) do
-        if not seen[npc] or not npc.Parent then
+        if not scratchNpcSeen[npc] or not npc.Parent then
             if hl and hl.Parent then hl:Destroy() end
             activeNpcEsp[npc] = nil
         end
     end
+    table.clear(scratchNpcCandidates)
 end
 
 local SPECIAL_LOOT_KINDS = {
@@ -287,6 +368,11 @@ local IGNORED_LOOT_ATTRS = {
     "Label",
 }
 local activeItemEsp = {}
+local activeItemNameEsp = {}
+local lootValidityCache = setmetatable({}, { __mode = "k" })
+local scratchItems = {}
+local scratchSeenHL = {}
+local scratchSeenName = {}
 
 local function collectContainerItems(container, out)
     if not container then return end
@@ -297,26 +383,6 @@ local function collectContainerItems(container, out)
             table.insert(out, child)
         end
     end
-end
-
-local function getObjectPosition(obj)
-    if obj:IsA("BasePart") then
-        return obj.Position
-    end
-    if obj:IsA("Model") then
-        if obj.PrimaryPart then
-            return obj.PrimaryPart.Position
-        end
-        local ok, cf = pcall(obj.GetPivot, obj)
-        if ok and cf then
-            return cf.Position
-        end
-        local part = obj:FindFirstChildWhichIsA("BasePart", true)
-        if part then
-            return part.Position
-        end
-    end
-    return nil
 end
 
 local function getLootValue(obj)
@@ -383,102 +449,333 @@ local function isLootItem(obj, lootPrints)
     return false
 end
 
-local function getViewerPosition()
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if hrp then
-        return hrp.Position
-    end
-    local cam = workspace.CurrentCamera
-    if cam then
-        return cam.CFrame.Position
-    end
-    return nil
-end
-
-local function clearItemESP()
-    for obj, hl in pairs(activeItemEsp) do
-        if hl and hl.Parent then
-            hl:Destroy()
+local function clearItemESP(clearHL, clearName)
+    if clearHL == nil then clearHL = true end
+    if clearName == nil then clearName = true end
+    if clearHL then
+        for obj, hl in pairs(activeItemEsp) do
+            if hl and hl.Parent then
+                hl:Destroy()
+            end
+            activeItemEsp[obj] = nil
         end
-        activeItemEsp[obj] = nil
+    end
+    if clearName then
+        for obj, gui in pairs(activeItemNameEsp) do
+            if gui and gui.Parent then
+                gui:Destroy()
+            end
+            activeItemNameEsp[obj] = nil
+        end
     end
     local lootFolder = workspace:FindFirstChild("Loot")
     if lootFolder then
-        for _, desc in ipairs(lootFolder:GetDescendants()) do
-            if desc:IsA("Highlight") and desc.Name == "StarCrowItemESP" then
-                desc:Destroy()
+        table.clear(scratchItems)
+        collectContainerItems(lootFolder, scratchItems)
+        for _, obj in ipairs(scratchItems) do
+            if clearHL then
+                local hl = obj:FindFirstChild("StarCrowItemESP")
+                if hl then hl:Destroy() end
+            end
+            if clearName then
+                local gui = obj:FindFirstChild("StarCrowItemNameESP")
+                if gui then gui:Destroy() end
             end
         end
+        table.clear(scratchItems)
     end
 end
 
 local function updateItemESP()
-    if not Config.ESPItemEnabled then return end
+    if not Config.ESPItemEnabled and not Config.ESPItemNameEnabled then return end
     local lootFolder = workspace:FindFirstChild("Loot")
     local viewerPos = getViewerPosition()
-    local seenHL = {}
+    table.clear(scratchSeenHL)
+    table.clear(scratchSeenName)
     if lootFolder and viewerPos then
         local lootPrints = ReplicatedStorage:FindFirstChild("LootPrints")
-        local items = {}
-        collectContainerItems(lootFolder, items)
-        for _, obj in ipairs(items) do
-            if isLootItem(obj, lootPrints) then
+        table.clear(scratchItems)
+        collectContainerItems(lootFolder, scratchItems)
+        for _, obj in ipairs(scratchItems) do
+            local valid = lootValidityCache[obj]
+            if valid == nil then
+                valid = isLootItem(obj, lootPrints)
+                lootValidityCache[obj] = valid
+            end
+            if valid then
                 local pos = getObjectPosition(obj)
                 if pos and (pos - viewerPos).Magnitude <= ITEM_ESP_RANGE then
-                    seenHL[obj] = true
-                    local hl = activeItemEsp[obj]
-                    if not hl or not hl.Parent or hl.Adornee ~= obj then
-                        if hl and hl.Parent then hl:Destroy() end
-                        hl = obj:FindFirstChild("StarCrowItemESP")
-                        if not hl then
-                            hl = Instance.new("Highlight")
-                            hl.Name = "StarCrowItemESP"
-                            hl.Adornee = obj
-                            hl.FillTransparency = 1
-                            hl.OutlineTransparency = 0
-                            hl.OutlineColor = ITEM_ESP_COLOR
-                            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                            hl.Parent = obj
+                    if Config.ESPItemEnabled then
+                        scratchSeenHL[obj] = true
+                        local hl = activeItemEsp[obj]
+                        if not hl or not hl.Parent or hl.Adornee ~= obj then
+                            if hl and hl.Parent then hl:Destroy() end
+                            hl = obj:FindFirstChild("StarCrowItemESP")
+                            if not hl then
+                                hl = Instance.new("Highlight")
+                                hl.Name = "StarCrowItemESP"
+                                hl.Adornee = obj
+                                hl.FillTransparency = 1
+                                hl.OutlineTransparency = 0
+                                hl.OutlineColor = ITEM_ESP_COLOR
+                                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                                hl.Parent = obj
+                            end
+                            activeItemEsp[obj] = hl
                         end
-                        activeItemEsp[obj] = hl
+                        if hl.OutlineColor ~= ITEM_ESP_COLOR then
+                            hl.OutlineColor = ITEM_ESP_COLOR
+                        end
                     end
-                    if hl.OutlineColor ~= ITEM_ESP_COLOR then
-                        hl.OutlineColor = ITEM_ESP_COLOR
+                    if Config.ESPItemNameEnabled then
+                        scratchSeenName[obj] = true
+                        local nameEsp = activeItemNameEsp[obj]
+                        if not nameEsp or not nameEsp.Parent or nameEsp.Adornee ~= obj then
+                            if nameEsp and nameEsp.Parent then nameEsp:Destroy() end
+                            nameEsp = obj:FindFirstChild("StarCrowItemNameESP")
+                            if not nameEsp then
+                                nameEsp = Instance.new("BillboardGui")
+                                nameEsp.Name = "StarCrowItemNameESP"
+                                nameEsp.Adornee = obj
+                                nameEsp.Size = UDim2.new(0, 160, 0, 20)
+                                nameEsp.StudsOffset = Vector3.new(0, 1.5, 0)
+                                nameEsp.AlwaysOnTop = true
+                                nameEsp.MaxDistance = ITEM_ESP_RANGE
+                                local text = Instance.new("TextLabel")
+                                text.Name = "NameText"
+                                text.Parent = nameEsp
+                                text.Size = UDim2.new(1, 0, 1, 0)
+                                text.BackgroundTransparency = 1
+                                text.TextScaled = false
+                                text.TextSize = 12
+                                text.Font = Enum.Font.GothamBold
+                                text.TextStrokeTransparency = 0
+                                text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                                text.TextXAlignment = Enum.TextXAlignment.Center
+                                nameEsp.Parent = obj
+                            end
+                            activeItemNameEsp[obj] = nameEsp
+                        end
+                        local lbl = nameEsp:FindFirstChild("NameText")
+                        if lbl then
+                            if lbl.TextColor3 ~= ITEM_ESP_COLOR then
+                                lbl.TextColor3 = ITEM_ESP_COLOR
+                            end
+                            if lbl.Text ~= obj.Name then
+                                lbl.Text = obj.Name
+                            end
+                        end
                     end
-                end
-            else
-                local oldHl = obj:FindFirstChild("StarCrowItemESP")
-                if oldHl then
-                    oldHl:Destroy()
                 end
             end
         end
+        table.clear(scratchItems)
     end
     for obj, hl in pairs(activeItemEsp) do
-        if not seenHL[obj] or not obj.Parent then
+        if not scratchSeenHL[obj] or not obj.Parent then
             if hl and hl.Parent then hl:Destroy() end
             activeItemEsp[obj] = nil
         end
     end
+    for obj, gui in pairs(activeItemNameEsp) do
+        if not scratchSeenName[obj] or not obj.Parent then
+            if gui and gui.Parent then gui:Destroy() end
+            activeItemNameEsp[obj] = nil
+        end
+    end
 end
 
-local espTimer = 0
-RunService.RenderStepped:Connect(function(dt)
-    if not Config.ESPEnabled and not Config.ESPNPCEnabled and not Config.ESPItemEnabled then
-        return
+local SAFE_ESP_COLOR = Color3.fromRGB(60, 255, 160)
+local activeSafeHL = {}
+local activeSafeName = {}
+local trackedSafes = {}
+local safeRegistryReady = false
+local scratchSeenSafe = {}
+
+local function isRawSafeModel(obj)
+    if not obj or not obj:IsA("Model") then return false end
+    if obj.Name == "Safe" or obj:FindFirstChild("SafeDoor") then
+        return true
     end
-    espTimer = espTimer + dt
-    if espTimer < 0.6 then return end
-    espTimer = 0
-    if Config.ESPEnabled then
-        updatePlayerESP()
+    local lower = obj.Name:lower()
+    if lower:find("safe", 1, true) and not lower:find("zone", 1, true) and not lower:find("house", 1, true) and not lower:find("area", 1, true) and not lower:find("room", 1, true) then
+        if obj:FindFirstChild("SafeDoor", true) or obj:FindFirstChildWhichIsA("ProximityPrompt", true) then
+            return true
+        end
     end
-    if Config.ESPNPCEnabled then
-        updateNPCESP()
+    return false
+end
+
+local function resolveSafeModel(inst)
+    if not inst then return nil end
+    if inst.Name == "SafeDoor" and inst.Parent and inst.Parent:IsA("Model") then
+        return inst.Parent
     end
-    if Config.ESPItemEnabled then
-        updateItemESP()
+    if isRawSafeModel(inst) then
+        if inst.Parent and isRawSafeModel(inst.Parent) then
+            return inst.Parent
+        end
+        return inst
+    end
+    return nil
+end
+
+local function ensureSafeRegistry()
+    if safeRegistryReady then return end
+    safeRegistryReady = true
+    for _, desc in ipairs(workspace:GetDescendants()) do
+        local safe = resolveSafeModel(desc)
+        if safe then
+            trackedSafes[safe] = true
+        end
+    end
+    workspace.DescendantAdded:Connect(function(child)
+        local isDoor = (child.Name == "SafeDoor")
+        local isMaybeSafeModel = child:IsA("Model") and child.Name:lower():find("safe", 1, true) ~= nil
+        local isPrompt = child:IsA("ProximityPrompt")
+        if isDoor or isMaybeSafeModel or isPrompt then
+            task.defer(function()
+                if not child.Parent then return end
+                local safe = resolveSafeModel(child) or resolveSafeModel(child.Parent) or (child.Parent and resolveSafeModel(child.Parent.Parent))
+                if safe then
+                    trackedSafes[safe] = true
+                end
+            end)
+        end
+    end)
+end
+
+local function clearSafeESP()
+    for safe, hl in pairs(activeSafeHL) do
+        if hl and hl.Parent then
+            hl:Destroy()
+        end
+        activeSafeHL[safe] = nil
+    end
+    for safe, gui in pairs(activeSafeName) do
+        if gui and gui.Parent then
+            gui:Destroy()
+        end
+        activeSafeName[safe] = nil
+    end
+    for safe in pairs(trackedSafes) do
+        if safe and safe.Parent then
+            local hl = safe:FindFirstChild("StarCrowSafeESP")
+            if hl then hl:Destroy() end
+            local gui = safe:FindFirstChild("StarCrowSafeNameESP")
+            if gui then gui:Destroy() end
+        end
+    end
+end
+
+local function updateSafeESP()
+    if not Config.ESPSafeEnabled then return end
+    ensureSafeRegistry()
+    table.clear(scratchSeenSafe)
+    for safe in pairs(trackedSafes) do
+        if not safe or not safe:IsDescendantOf(workspace) then
+            trackedSafes[safe] = nil
+        else
+            scratchSeenSafe[safe] = true
+            local hl = activeSafeHL[safe]
+            if not hl or not hl.Parent or hl.Adornee ~= safe then
+                if hl and hl.Parent then hl:Destroy() end
+                hl = safe:FindFirstChild("StarCrowSafeESP")
+                if not hl then
+                    hl = Instance.new("Highlight")
+                    hl.Name = "StarCrowSafeESP"
+                    hl.Adornee = safe
+                    hl.FillTransparency = 0.85
+                    hl.FillColor = SAFE_ESP_COLOR
+                    hl.OutlineTransparency = 0
+                    hl.OutlineColor = SAFE_ESP_COLOR
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = safe
+                end
+                activeSafeHL[safe] = hl
+            end
+            if hl.OutlineColor ~= SAFE_ESP_COLOR then
+                hl.FillColor = SAFE_ESP_COLOR
+                hl.OutlineColor = SAFE_ESP_COLOR
+            end
+
+            local adornee = safe:FindFirstChild("SafeDoor") or safe.PrimaryPart or safe:FindFirstChildWhichIsA("BasePart", true) or safe
+            local nameEsp = activeSafeName[safe]
+            if not nameEsp or not nameEsp.Parent or nameEsp.Adornee ~= adornee then
+                if nameEsp and nameEsp.Parent then nameEsp:Destroy() end
+                nameEsp = safe:FindFirstChild("StarCrowSafeNameESP")
+                if not nameEsp then
+                    nameEsp = Instance.new("BillboardGui")
+                    nameEsp.Name = "StarCrowSafeNameESP"
+                    nameEsp.Adornee = adornee
+                    nameEsp.Size = UDim2.new(0, 160, 0, 20)
+                    nameEsp.StudsOffset = Vector3.new(0, 2.2, 0)
+                    nameEsp.AlwaysOnTop = true
+                    nameEsp.MaxDistance = math.huge
+                    local text = Instance.new("TextLabel")
+                    text.Name = "NameText"
+                    text.Parent = nameEsp
+                    text.Size = UDim2.new(1, 0, 1, 0)
+                    text.BackgroundTransparency = 1
+                    text.TextScaled = false
+                    text.TextSize = 13
+                    text.Font = Enum.Font.GothamBold
+                    text.TextStrokeTransparency = 0
+                    text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                    text.TextXAlignment = Enum.TextXAlignment.Center
+                    nameEsp.Parent = safe
+                else
+                    nameEsp.Adornee = adornee
+                end
+                activeSafeName[safe] = nameEsp
+            end
+            local lbl = nameEsp:FindFirstChild("NameText")
+            if lbl then
+                if lbl.TextColor3 ~= SAFE_ESP_COLOR then
+                    lbl.TextColor3 = SAFE_ESP_COLOR
+                end
+                if lbl.Text ~= safe.Name then
+                    lbl.Text = safe.Name
+                end
+            end
+        end
+    end
+    for safe, hl in pairs(activeSafeHL) do
+        if not scratchSeenSafe[safe] or not safe.Parent then
+            if hl and hl.Parent then hl:Destroy() end
+            activeSafeHL[safe] = nil
+        end
+    end
+    for safe, gui in pairs(activeSafeName) do
+        if not scratchSeenSafe[safe] or not safe.Parent then
+            if gui and gui.Parent then gui:Destroy() end
+            activeSafeName[safe] = nil
+        end
+    end
+end
+
+task.spawn(function()
+    local step = 0
+    while true do
+        task.wait(0.15)
+        step = (step + 1) % 4
+        if step == 1 then
+            if Config.ESPEnabled then
+                updatePlayerESP()
+            end
+        elseif step == 2 then
+            if Config.ESPNPCEnabled then
+                updateNPCESP()
+            end
+        elseif step == 3 then
+            if Config.ESPItemEnabled or Config.ESPItemNameEnabled then
+                updateItemESP()
+            end
+        else
+            if Config.ESPSafeEnabled then
+                updateSafeESP()
+            end
+        end
     end
 end)
 
@@ -640,7 +937,35 @@ Tabs.ESP:AddToggle("ESPItemToggle", {
         if Value then
             updateItemESP()
         else
-            clearItemESP()
+            clearItemESP(true, false)
+        end
+    end
+})
+
+Tabs.ESP:AddToggle("ESPItemNameToggle", {
+    Title = "ESP Name Item",
+    Default = Config.ESPItemNameEnabled,
+    Callback = function(Value)
+        Config.ESPItemNameEnabled = Value
+        SaveConfig()
+        if Value then
+            updateItemESP()
+        else
+            clearItemESP(false, true)
+        end
+    end
+})
+
+Tabs.ESP:AddToggle("ESPSafeToggle", {
+    Title = "ESP Safe",
+    Default = Config.ESPSafeEnabled,
+    Callback = function(Value)
+        Config.ESPSafeEnabled = Value
+        SaveConfig()
+        if Value then
+            updateSafeESP()
+        else
+            clearSafeESP()
         end
     end
 })
@@ -659,6 +984,9 @@ pcall(function()
     end
 end)
 
+local AIM_NPC_FOLDERS = { "Npcs", "Guards", "Police" }
+local scratchAimModels = {}
+
 local function getTargetPart(npc)
     if Config.AimPart == "Body" then
         return npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("UpperTorso") or npc:FindFirstChild("Torso")
@@ -666,31 +994,39 @@ local function getTargetPart(npc)
     return npc:FindFirstChild("Head")
 end
 
-local function getClosestNPCPart()
+local function getClosestTargetPart()
+    if not Config.AimNPCEnabled then return nil end
     local cam = workspace.CurrentCamera
     if not cam then return nil end
-    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local vp = cam.ViewportSize
+    local centerX, centerY = vp.X * 0.5, vp.Y * 0.5
     local char = LocalPlayer.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local originPos = root and root.Position or cam.CFrame.Position
     local bestPart = nil
     local bestWorldDist = math.huge
     local maxScreenDist = Config.AimFOV
-    for _, folderName in ipairs({ "Npcs", "Guards", "Police" }) do
+
+    for _, folderName in ipairs(AIM_NPC_FOLDERS) do
         local folder = workspace:FindFirstChild(folderName)
         if folder then
-            for _, npc in ipairs(folder:GetChildren()) do
-                local targetPart = getTargetPart(npc)
-                local hum = npc:FindFirstChildOfClass("Humanoid")
-                if targetPart and hum and hum.Health > 0 and not Players:GetPlayerFromCharacter(npc) then
-                    local screenPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
-                    if onScreen and screenPos.Z > 0 then
-                        local screenDist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                        if screenDist <= maxScreenDist then
-                            local worldDist = (targetPart.Position - originPos).Magnitude
-                            if worldDist < bestWorldDist then
-                                bestWorldDist = worldDist
-                                bestPart = targetPart
+            table.clear(scratchAimModels)
+            collectModelsFromContainer(folder, scratchAimModels)
+            for _, npc in ipairs(scratchAimModels) do
+                if not Players:GetPlayerFromCharacter(npc) then
+                    local targetPart = getTargetPart(npc)
+                    local hum = npc:FindFirstChildOfClass("Humanoid")
+                    if targetPart and hum and hum.Health > 0 then
+                        local screenPos, onScreen = cam:WorldToViewportPoint(targetPart.Position)
+                        if onScreen and screenPos.Z > 0 then
+                            local dx = screenPos.X - centerX
+                            local dy = screenPos.Y - centerY
+                            if (dx * dx + dy * dy) <= (maxScreenDist * maxScreenDist) then
+                                local worldDist = (targetPart.Position - originPos).Magnitude
+                                if worldDist < bestWorldDist then
+                                    bestWorldDist = worldDist
+                                    bestPart = targetPart
+                                end
                             end
                         end
                     end
@@ -698,15 +1034,36 @@ local function getClosestNPCPart()
             end
         end
     end
+    table.clear(scratchAimModels)
+
     return bestPart
 end
 
+local lastFovPos = Vector2.zero
+local lastFovRadius = -1
+
 RunService.RenderStepped:Connect(function()
+    if not fovCircle then return end
+    if not Config.AimNPCEnabled then
+        if fovCircle.Visible then
+            fovCircle.Visible = false
+        end
+        return
+    end
     local cam = workspace.CurrentCamera
-    if fovCircle and cam then
-        fovCircle.Position = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-        fovCircle.Radius = Config.AimFOV
-        fovCircle.Visible = Config.AimNPCEnabled
+    if cam then
+        local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+        if lastFovPos ~= center then
+            lastFovPos = center
+            fovCircle.Position = center
+        end
+        if lastFovRadius ~= Config.AimFOV then
+            lastFovRadius = Config.AimFOV
+            fovCircle.Radius = Config.AimFOV
+        end
+        if not fovCircle.Visible then
+            fovCircle.Visible = true
+        end
     end
 end)
 
@@ -716,7 +1073,7 @@ pcall(function()
     GunShot.fire = function(tool)
         if Config.AimNPCEnabled then
             local cam = workspace.CurrentCamera
-            local ok, targetPart = pcall(getClosestNPCPart)
+            local ok, targetPart = pcall(getClosestTargetPart)
             if cam and ok and targetPart then
                 local oldCFrame = cam.CFrame
                 cam.CFrame = CFrame.lookAt(oldCFrame.Position, targetPart.Position)
@@ -764,6 +1121,18 @@ Tabs.Combat:AddSlider("AimPOVSlider", {
 
 local Lighting = game:GetService("Lighting")
 local savedLighting = nil
+local applyingFullBright = false
+local FULLBRIGHT_AMBIENT = Color3.fromRGB(128, 128, 128)
+
+local function enforceFullBrightValues()
+    applyingFullBright = true
+    if Lighting.Brightness ~= 2 then Lighting.Brightness = 2 end
+    if Lighting.ClockTime ~= 14 then Lighting.ClockTime = 14 end
+    if Lighting.FogEnd ~= 100000 then Lighting.FogEnd = 100000 end
+    if Lighting.GlobalShadows ~= false then Lighting.GlobalShadows = false end
+    if Lighting.OutdoorAmbient ~= FULLBRIGHT_AMBIENT then Lighting.OutdoorAmbient = FULLBRIGHT_AMBIENT end
+    applyingFullBright = false
+end
 
 local function applyFullBright(state)
     if state then
@@ -776,28 +1145,22 @@ local function applyFullBright(state)
                 OutdoorAmbient = Lighting.OutdoorAmbient,
             }
         end
-        Lighting.Brightness = 2
-        Lighting.ClockTime = 14
-        Lighting.FogEnd = 100000
-        Lighting.GlobalShadows = false
-        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+        enforceFullBrightValues()
     elseif savedLighting then
+        applyingFullBright = true
         Lighting.Brightness = savedLighting.Brightness
         Lighting.ClockTime = savedLighting.ClockTime
         Lighting.FogEnd = savedLighting.FogEnd
         Lighting.GlobalShadows = savedLighting.GlobalShadows
         Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient
         savedLighting = nil
+        applyingFullBright = false
     end
 end
 
 Lighting.Changed:Connect(function()
-    if Config.FullBrightEnabled then
-        Lighting.Brightness = 2
-        Lighting.ClockTime = 14
-        Lighting.FogEnd = 100000
-        Lighting.GlobalShadows = false
-        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+    if Config.FullBrightEnabled and not applyingFullBright then
+        enforceFullBrightValues()
     end
 end)
 
@@ -813,7 +1176,8 @@ Tabs.Misc:AddToggle("FullBrightToggle", {
     end
 })
 
-local savedUltraProps = {}
+local savedUltraProps = setmetatable({}, { __mode = "k" })
+local detachedParentRefs = setmetatable({}, { __mode = "k" })
 local ultraConns = {}
 local ultraGeneration = 0
 local NIL_MARKER = newproxy(false)
@@ -829,6 +1193,14 @@ local function RecordAndSet(inst, prop, val)
         end
         if t[prop] == nil then
             t[prop] = cur ~= nil and cur or NIL_MARKER
+            if prop == "Parent" and val == nil and cur ~= nil then
+                local list = detachedParentRefs[cur]
+                if not list then
+                    list = {}
+                    detachedParentRefs[cur] = list
+                end
+                table.insert(list, inst)
+            end
         end
         inst[prop] = val
     end)
@@ -927,6 +1299,7 @@ local function RestoreUltraFPSBoost()
                 task.wait()
             end
         end
+        table.clear(detachedParentRefs)
         pcall(function()
             local s = settings()
             s.Rendering.QualityLevel = Enum.QualityLevel.Automatic
@@ -1043,8 +1416,11 @@ end
 if Config.ESPNPCEnabled then
     task.defer(updateNPCESP)
 end
-if Config.ESPItemEnabled then
+if Config.ESPItemEnabled or Config.ESPItemNameEnabled then
     task.defer(updateItemESP)
+end
+if Config.ESPSafeEnabled then
+    task.defer(updateSafeESP)
 end
 if Config.FullBrightEnabled then
     task.defer(applyFullBright, true)
