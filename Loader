@@ -44,10 +44,14 @@ local games = {
     {
         places = {155615604},
         url = "https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Prison%20Life"
+    },
+    {
+        places = {73251213967624},
+        url = "https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Criminal%20Simulator"
     }
 }
 
-local lobbyIds = {104770044244450}
+local lobbyIds = {104770044244450, 83048653078891}
 
 if table.find(lobbyIds, pid) then
     lp:Kick("Do not execute in Lobby")
