@@ -190,11 +190,7 @@ local NPC_FOLDER_COLORS = {
     Npcs = Color3.fromRGB(255, 225, 85),
 }
 
-local MAX_NPC_HIGHLIGHTS = 22
 local activeNpcEsp = {}
-local scratchNpcModels = {}
-local scratchNpcCandidates = {}
-local scratchNpcSeen = {}
 
 local function getViewerPosition()
     local char = LocalPlayer.Character
@@ -259,79 +255,48 @@ local function collectModelsFromContainer(container, out)
     end
 end
 
-local function sortNpcByDist(a, b)
-    return a.dist < b.dist
-end
-
-local function applyNpcHighlight(npc, outlineColor)
-    scratchNpcSeen[npc] = true
-    local hl = activeNpcEsp[npc]
-    if not hl or not hl.Parent or hl.Adornee ~= npc then
-        if hl and hl.Parent then hl:Destroy() end
-        hl = npc:FindFirstChild("StarCrowNPCESP")
-        if not hl then
-            hl = Instance.new("Highlight")
-            hl.Name = "StarCrowNPCESP"
-            hl.Adornee = npc
-            hl.FillTransparency = 1
-            hl.OutlineTransparency = 0
-            hl.OutlineColor = outlineColor
-            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            hl.Parent = npc
-        end
-        activeNpcEsp[npc] = hl
-    elseif hl.OutlineColor ~= outlineColor then
-        hl.OutlineColor = outlineColor
-    end
-end
-
 local function updateNPCESP()
     if not Config.ESPNPCEnabled then return end
-    table.clear(scratchNpcSeen)
-    table.clear(scratchNpcCandidates)
-    local viewerPos = getViewerPosition()
-    local count = 0
+    local seen = {}
     for folderName, outlineColor in pairs(NPC_FOLDER_COLORS) do
         local folder = workspace:FindFirstChild(folderName)
         if folder then
-            table.clear(scratchNpcModels)
-            collectModelsFromContainer(folder, scratchNpcModels)
-            for _, npc in ipairs(scratchNpcModels) do
+            local models = {}
+            collectModelsFromContainer(folder, models)
+            for _, npc in ipairs(models) do
                 if not Players:GetPlayerFromCharacter(npc) then
                     local hum = npc:FindFirstChildOfClass("Humanoid")
                     if not hum or hum.Health > 0 then
-                        local dist = 0
-                        if viewerPos then
-                            local root = npc:FindFirstChild("HumanoidRootPart") or npc.PrimaryPart
-                            local pos = root and root.Position or getObjectPosition(npc)
-                            dist = pos and (pos - viewerPos).Magnitude or math.huge
+                        seen[npc] = true
+                        local hl = activeNpcEsp[npc]
+                        if not hl or not hl.Parent or hl.Adornee ~= npc then
+                            if hl and hl.Parent then hl:Destroy() end
+                            hl = npc:FindFirstChild("StarCrowNPCESP")
+                            if not hl then
+                                hl = Instance.new("Highlight")
+                                hl.Name = "StarCrowNPCESP"
+                                hl.Adornee = npc
+                                hl.FillTransparency = 1
+                                hl.OutlineTransparency = 0
+                                hl.OutlineColor = outlineColor
+                                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                                hl.Parent = npc
+                            end
+                            activeNpcEsp[npc] = hl
+                        elseif hl.OutlineColor ~= outlineColor then
+                            hl.OutlineColor = outlineColor
                         end
-                        count = count + 1
-                        scratchNpcCandidates[count] = {
-                            npc = npc,
-                            color = outlineColor,
-                            dist = dist,
-                        }
                     end
                 end
             end
         end
     end
-    if count > MAX_NPC_HIGHLIGHTS then
-        table.sort(scratchNpcCandidates, sortNpcByDist)
-        count = MAX_NPC_HIGHLIGHTS
-    end
-    for i = 1, count do
-        local entry = scratchNpcCandidates[i]
-        applyNpcHighlight(entry.npc, entry.color)
-    end
     for npc, hl in pairs(activeNpcEsp) do
-        if not scratchNpcSeen[npc] or not npc.Parent then
+        if not seen[npc] or not npc.Parent then
             if hl and hl.Parent then hl:Destroy() end
             activeNpcEsp[npc] = nil
         end
     end
-    table.clear(scratchNpcCandidates)
 end
 
 local SPECIAL_LOOT_KINDS = {
