@@ -26,13 +26,13 @@ local Config = {
     WalkSpeed = 30,
     NoclipEnabled = false,
     InfJumpEnabled = false,
+    InfStaminaEnabled = false,
     FlyEnabled = false,
     FlySpeed = 2,
     StackWeapon = false,
     FastAttackEnabled = false,
     FastAttackMultiplier = 10,
     BringBurger = false,
-    BringGinger = false,
     BringMana = false,
     BringGreaterMana = false,
     BringHeal = false,
@@ -414,6 +414,138 @@ UserInputService.JumpRequest:Connect(function()
         end
     end
 end)
+
+local applyInfStaminaState
+do
+    local staminaReady = false
+    local StaminaConfig, StaminaClient
+    local origConfigDrain, origConfigDelay
+    local origClientDrain, origClientDelay
+    local origUse, origAdd, origSet, origApply, origStaminaFire
+
+    local function syncInfStamina()
+        if not StaminaClient then return end
+        if Config.InfStaminaEnabled then
+            StaminaClient.Stamina = LocalPlayer:GetAttribute("Sprinting") and (StaminaClient.MaxStamina - 0.01) or StaminaClient.MaxStamina
+        end
+    end
+
+    local function initInfStamina()
+        if staminaReady then return end
+        local ok = pcall(function()
+            StaminaConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("StaminaConfig"))
+            StaminaClient = require(ReplicatedStorage:WaitForChild("Client"):WaitForChild("StaminaClient"))
+
+            origConfigDrain = StaminaConfig.SprintDrain
+            origConfigDelay = StaminaConfig.RegenDelay
+            origClientDrain = StaminaClient.SprintDrain
+            origClientDelay = StaminaClient.RegenDelay
+
+            origUse = StaminaClient._origUse or StaminaClient.Use
+            origAdd = StaminaClient._origAdd or StaminaClient.Add
+            origSet = StaminaClient._origSet or StaminaClient.Set
+            origApply = StaminaClient._origApply or StaminaClient.ApplyClassStats
+
+            StaminaClient._origUse = origUse
+            StaminaClient._origAdd = origAdd
+            StaminaClient._origSet = origSet
+            StaminaClient._origApply = origApply
+
+            StaminaClient.Use = function(self, amount)
+                if Config.InfStaminaEnabled then
+                    self.Stamina = self.MaxStamina - 0.01
+                    return true
+                end
+                return origUse(self, amount)
+            end
+
+            StaminaClient.Add = function(self, amount)
+                if Config.InfStaminaEnabled then
+                    syncInfStamina()
+                    return
+                end
+                return origAdd(self, amount)
+            end
+
+            StaminaClient.Set = function(self, amount)
+                if Config.InfStaminaEnabled then
+                    syncInfStamina()
+                    return
+                end
+                return origSet(self, amount)
+            end
+
+            StaminaClient.ApplyClassStats = function(self)
+                origApply(self)
+                if Config.InfStaminaEnabled then
+                    syncInfStamina()
+                end
+            end
+
+            if not StaminaClient._sprintAttrConn then
+                StaminaClient._sprintAttrConn = LocalPlayer:GetAttributeChangedSignal("Sprinting"):Connect(syncInfStamina)
+            end
+
+            local staminaSig = SharedSignals.Stamina
+            if staminaSig then
+                origStaminaFire = staminaSig._origFire or staminaSig.Fire
+                staminaSig._origFire = origStaminaFire
+                staminaSig.Fire = function(self, ...)
+                    if Config.InfStaminaEnabled then
+                        local args = { ... }
+                        if args[1] == "sprinting" and args[2] == true then
+                            return
+                        end
+                    end
+                    return origStaminaFire(self, ...)
+                end
+            end
+        end)
+        if ok then
+            staminaReady = true
+        end
+    end
+
+    applyInfStaminaState = function(enabled)
+        task.spawn(function()
+            initInfStamina()
+            if not staminaReady then return end
+
+            if enabled then
+                StaminaConfig.SprintDrain = 0
+                StaminaConfig.RegenDelay = 0
+                StaminaClient.SprintDrain = 0
+                StaminaClient.RegenDelay = 0
+                syncInfStamina()
+                if origStaminaFire and SharedSignals.Stamina then
+                    pcall(origStaminaFire, SharedSignals.Stamina, "sprinting", false)
+                end
+            else
+                StaminaConfig.SprintDrain = origConfigDrain
+                StaminaConfig.RegenDelay = origConfigDelay
+                StaminaClient.SprintDrain = origClientDrain
+                StaminaClient.RegenDelay = origClientDelay
+                StaminaClient.Stamina = StaminaClient.MaxStamina
+            end
+
+            local remoteFolder = ReplicatedStorage:FindFirstChild("RemoteEvents") and ReplicatedStorage.RemoteEvents:FindFirstChild("Stamina")
+            local remoteEvent = remoteFolder and remoteFolder:FindFirstChild("RemoteEvent")
+            if remoteEvent and getconnections then
+                for _, conn in ipairs(getconnections(remoteEvent.OnClientEvent)) do
+                    if enabled then
+                        conn:Disable()
+                    else
+                        conn:Enable()
+                    end
+                end
+            end
+        end)
+    end
+
+    if Config.InfStaminaEnabled then
+        applyInfStaminaState(true)
+    end
+end
 
 local flyConnection = nil
 local jumpStateConnection = nil
@@ -865,11 +997,9 @@ task.spawn(function()
 end)
 
 local targetItems = { ["Burger"] = true, ["GoldenBurger"] = true, ["DiamondBurger"] = true }
-local targetGingers = { ["SmallGingerbreadMan"] = true, ["MediumGingerbreadMan"] = true, ["LargeGingerbreadMan"] = true }
 local burgerColors = { ["Burger"] = Color3.fromRGB(205, 133, 63), ["GoldenBurger"] = Color3.fromRGB(255, 215, 0), ["DiamondBurger"] = Color3.fromRGB(0, 255, 255) }
 
 local itemQueue = {}
-local gingerQueue = {}
 local activeBurgers = {}
 local manaQueue = {}
 local greaterManaQueue = {}
@@ -1219,41 +1349,6 @@ local function setupItemPrompt(obj)
     end
 end
 
-local function isValidGinger(obj)
-    if not (obj and obj.Parent and targetGingers[obj.Name]) then return false end
-    if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return false end
-    if not obj:IsDescendantOf(workspace) then return false end
-    if obj:FindFirstAncestor("Spawners") or obj:FindFirstAncestor("Spawner") then return false end
-    if obj:FindFirstAncestor("FloatingCastle") then return false end
-    if obj:FindFirstAncestor("Drops") or obj:FindFirstAncestor("Drops-Shiny") then return false end
-    local map = workspace:FindFirstChild("Map")
-    if map and obj:IsDescendantOf(map) then return false end
-    if isItemEquipped(obj) then return false end
-    local hum = obj:FindFirstChildOfClass("Humanoid")
-    if hum and hum.Health > 0 then return false end
-    local p = obj.Parent
-    if p and string.find(string.lower(p.Name), "spawn") then return false end
-    return true
-end
-
-local function addGingerToQueue(obj)
-    if not targetGingers[obj.Name] then return end
-    if not isValidGinger(obj) then return end
-    for _, v in ipairs(gingerQueue) do
-        if v == obj then return end
-    end
-    table.insert(gingerQueue, obj)
-    setupItemPrompt(obj)
-end
-
-local function scanAllGingers()
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if targetGingers[obj.Name] then
-            addGingerToQueue(obj)
-        end
-    end
-end
-
 local function addPotionToQueue(obj)
     local pType = targetPotions[obj.Name]
     if not pType then return end
@@ -1290,29 +1385,10 @@ local function scanAllPotions()
 end
 
 scanAllPotions()
-if Config.BringGinger then
-    scanAllGingers()
-end
 
 workspace.DescendantAdded:Connect(function(obj)
     if targetPotions[obj.Name] then
         addPotionToQueue(obj)
-    elseif targetGingers[obj.Name] then
-        task.spawn(function()
-            task.wait(0.15)
-            if not obj.Parent then return end
-            if isValidGinger(obj) then
-                addGingerToQueue(obj)
-            else
-                local hum = obj:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 then
-                    hum.Died:Once(function()
-                        task.wait(0.1)
-                        addGingerToQueue(obj)
-                    end)
-                end
-            end
-        end)
     end
 end)
 
@@ -1332,14 +1408,12 @@ task.spawn(function()
                 for _, obj in ipairs(workspace:GetChildren()) do
                     if targetItems[obj.Name] then addToQueue(obj) end
                     if targetPotions[obj.Name] then addPotionToQueue(obj) end
-                    if targetGingers[obj.Name] then addGingerToQueue(obj) end
                 end
                 local m = workspace:FindFirstChild("Models")
                 if m then
                     for _, obj in ipairs(m:GetChildren()) do
                         if targetItems[obj.Name] then addToQueue(obj) end
                         if targetPotions[obj.Name] then addPotionToQueue(obj) end
-                        if targetGingers[obj.Name] then addGingerToQueue(obj) end
                     end
                 end
             end)
@@ -1380,7 +1454,7 @@ local function processBringQueue(queue, validator, targetCFrame, camPos)
 end
 
 RunService.RenderStepped:Connect(function()
-    local anyEnabled = Config.BringBurger or Config.BringGinger or Config.BringMana or Config.BringGreaterMana or Config.BringHeal or Config.BringGreaterHeal or Config.BringSpeed or Config.BringVitality
+    local anyEnabled = Config.BringBurger or Config.BringMana or Config.BringGreaterMana or Config.BringHeal or Config.BringGreaterHeal or Config.BringSpeed or Config.BringVitality
     if not anyEnabled then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
@@ -1391,10 +1465,6 @@ RunService.RenderStepped:Connect(function()
 
     if Config.BringBurger then
         processBringQueue(itemQueue, isValidBurger, targetCFrame, camPos)
-    end
-
-    if Config.BringGinger then
-        processBringQueue(gingerQueue, isValidGinger, targetCFrame, camPos)
     end
 
     if Config.BringMana then
@@ -2252,6 +2322,18 @@ Tabs.Player:AddToggle("InfJumpToggle", {
     end
 })
 
+Tabs.Player:AddToggle("InfStaminaToggle", {
+    Title = "Infinite Stamina",
+    Default = Config.InfStaminaEnabled,
+    Callback = function(Value)
+        Config.InfStaminaEnabled = Value
+        if applyInfStaminaState then
+            applyInfStaminaState(Value)
+        end
+        SaveConfig()
+    end
+})
+
 Tabs.Player:AddSlider("DashPowerSlider", {
     Title = "Dash Distance",
     Default = Config.DashPower,
@@ -2388,7 +2470,7 @@ Tabs.Item:AddDropdown("BringRarityDropdown", {
     end
 })
 
-Tabs.Item:AddSection("Burgers, Ginger & Potions")
+Tabs.Item:AddSection("Burgers & Potions")
 
 BringBurgerToggleObj = Tabs.Item:AddToggle("BringBurgerToggle", {
     Title = "Bring Burger",
@@ -2406,16 +2488,6 @@ BringBurgerToggleObj = Tabs.Item:AddToggle("BringBurgerToggle", {
                 end
             end
         end
-        SaveConfig()
-    end
-})
-
-Tabs.Item:AddToggle("BringGingerToggle", {
-    Title = "Bring Ginger",
-    Default = Config.BringGinger,
-    Callback = function(Value)
-        Config.BringGinger = Value
-        if Value then scanAllGingers() end
         SaveConfig()
     end
 })
