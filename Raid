@@ -1,0 +1,1450 @@
+import customtkinter as ctk
+import requests
+import threading
+import datetime
+import os
+from concurrent.futures import ThreadPoolExecutor
+import time
+import subprocess
+import re
+import base64
+from tkinter import filedialog
+
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+ctk.set_appearance_mode("Dark")
+
+class SlidingTabview(ctk.CTkFrame):
+    def __init__(self, master, segmented_button_fg_color, segmented_button_selected_color, segmented_button_selected_hover_color, segmented_button_unselected_color, segmented_button_unselected_hover_color, text_color, **kwargs):
+        super().__init__(master, fg_color="transparent")
+        self.tabs = {}
+        self.tab_names = []
+        self.buttons = {}
+        self.active_tab = None
+        self.animating = False
+        self.seg_bg = segmented_button_fg_color
+        self.seg_sel = segmented_button_selected_color
+        self.seg_sel_hov = segmented_button_selected_hover_color
+        self.seg_unsel = segmented_button_unselected_color
+        self.seg_unsel_hov = segmented_button_unselected_hover_color
+        self.txt_color = text_color
+        self.buttons_frame = ctk.CTkFrame(self, fg_color=self.seg_bg, height=40, corner_radius=6)
+        self.buttons_frame.pack(fill="x", padx=0, pady=(0, 10))
+        self.content_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.content_frame.pack(fill="both", expand=True)
+
+    def add(self, name):
+        tab_frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        self.tabs[name] = tab_frame
+        self.tab_names.append(name)
+        btn = ctk.CTkButton(
+            self.buttons_frame,
+            text=name,
+            fg_color=self.seg_unsel,
+            hover_color=self.seg_unsel_hov,
+            text_color=self.txt_color,
+            font=("Inter", 12, "bold"),
+            corner_radius=6,
+            command=lambda n=name: self.select_tab(n)
+        )
+        btn.pack(side="left", expand=True, fill="both", padx=2, pady=2)
+        self.buttons[name] = btn
+        if len(self.tabs) == 1:
+            self.active_tab = name
+            tab_frame.place(relx=0, rely=0, relwidth=1, relheight=1)
+            btn.configure(fg_color=self.seg_sel, hover_color=self.seg_sel_hov)
+        else:
+            tab_frame.place(relx=1.0, rely=0, relwidth=1, relheight=1)
+        return tab_frame
+
+    def select_tab(self, name):
+        if self.animating or name == self.active_tab:
+            return
+        old_tab = self.active_tab
+        self.active_tab = name
+        old_idx = self.tab_names.index(old_tab)
+        new_idx = self.tab_names.index(name)
+        is_right = new_idx > old_idx
+        for btn_name, btn in self.buttons.items():
+            if btn_name == name:
+                btn.configure(fg_color=self.seg_sel, hover_color=self.seg_sel_hov)
+            else:
+                btn.configure(fg_color=self.seg_unsel, hover_color=self.seg_unsel_hov)
+        self.animating = True
+        new_frame = self.tabs[name]
+        old_frame = self.tabs[old_tab]
+        if is_right:
+            new_frame.place(relx=-1.0, rely=0, relwidth=1, relheight=1)
+        else:
+            new_frame.place(relx=1.0, rely=0, relwidth=1, relheight=1)
+        new_frame.lift()
+        duration = 500
+        steps = 30
+        delay = int(duration / steps)
+
+        def animate(step):
+            if step > steps:
+                new_frame.place(relx=0.0, rely=0, relwidth=1, relheight=1)
+                if is_right:
+                    old_frame.place(relx=1.0, rely=0, relwidth=1, relheight=1)
+                else:
+                    old_frame.place(relx=-1.0, rely=0, relwidth=1, relheight=1)
+                self.animating = False
+                return
+            t = step / steps
+            t_eased = t * (2 - t)
+            if is_right:
+                new_relx = -1.0 + t_eased
+                old_relx = t_eased
+            else:
+                new_relx = 1.0 - t_eased
+                old_relx = -t_eased
+            new_frame.place(relx=new_relx, rely=0, relwidth=1, relheight=1)
+            old_frame.place(relx=old_relx, rely=0, relwidth=1, relheight=1)
+            self.after(delay, lambda: animate(step + 1))
+
+        animate(1)
+
+class StarCrowRaidTools(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("StarCrow - Tool Made By Noah")
+        self.geometry("920x600")
+        
+        import sys, os
+        if hasattr(sys, '_MEIPASS'):
+            blank_icon = os.path.join(sys._MEIPASS, 'blank.ico')
+        else:
+            blank_icon = 'blank.ico'
+        try:
+            self.iconbitmap(blank_icon)
+            self.after(200, lambda: self.iconbitmap(blank_icon))
+        except:
+            pass
+        
+        self.c_bg = "#0a0118"
+        self.c_panel = "#15052d"
+        self.c_accent = "#8b5cf6"
+        self.c_accent_hov = "#a78bfa"
+        self.c_text = "#f3e8ff"
+        self.c_text_muted = "#c084fc"
+        self.c_danger = "#e11d48"
+        self.c_danger_hov = "#f43f5e"
+        self.c_border = "#2e1065"
+        
+        self.configure(fg_color=self.c_bg)
+        
+        self.active_token = ""
+        self.active_bot_idx = 0
+        self.bot_user_id = ""
+        self.guilds = []
+        self.channels = []
+        self.active_guild_id = ""
+        self.executor = ThreadPoolExecutor(max_workers=50)
+        self.stop_flag = False
+        self.session = requests.Session()
+        
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
+        
+        self.header = ctk.CTkFrame(self, fg_color=self.c_bg, height=70)
+        self.header.grid(row=0, column=0, sticky="ew", padx=20, pady=5)
+        self.header.grid_columnconfigure(1, weight=1)
+        
+        self.logo_frame = ctk.CTkFrame(self.header, fg_color="transparent")
+        self.logo_frame.grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(self.logo_frame, text="STARCROW", font=("Inter", 24, "bold"), text_color="#d8b4fe").pack(anchor="w")
+        ctk.CTkLabel(self.logo_frame, text="Tool Made By Noah", font=("Inter", 11), text_color=self.c_text_muted).pack(anchor="w")
+        
+        self.menu_frame = ctk.CTkFrame(self.header, fg_color="transparent")
+        self.menu_frame.grid(row=0, column=2, sticky="e")
+        
+        self.entry_token = ctk.CTkEntry(self.menu_frame, placeholder_text="Enter Bot Token...", fg_color=self.c_panel, border_color=self.c_border, border_width=1, text_color=self.c_text, width=200, corner_radius=6, font=("Inter", 12))
+        self.entry_token.pack(side="left", padx=5)
+        self.token_file = "token.txt"
+        if os.path.exists(self.token_file):
+            try:
+                with open(self.token_file, "r") as f:
+                    self.entry_token.insert(0, f.read().strip())
+            except: pass
+        self.after(100, lambda: self.bind_validation(self.entry_token, default_color=self.c_border))
+        
+        self.btn_connect = ctk.CTkButton(self.menu_frame, text="Connect", fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", font=("Inter", 12, "bold"), width=80, corner_radius=6, command=lambda: self.connect_token(self.entry_token.get(), 1))
+        self.btn_connect.pack(side="left", padx=5)
+        self.setup_btn_anim(self.btn_connect)
+        
+        self.btn_disconnect = ctk.CTkButton(self.menu_frame, text="Disconnect", fg_color=self.c_danger, hover_color=self.c_danger_hov, text_color="#ffffff", font=("Inter", 12, "bold"), width=90, corner_radius=6, command=self.disconnect_token)
+        self.setup_btn_anim(self.btn_disconnect)
+
+        self.btn_invite = ctk.CTkButton(self.menu_frame, text="Invite", fg_color="#10b981", hover_color="#059669", text_color="#ffffff", font=("Inter", 12, "bold"), width=80, corner_radius=6, command=self.invite_bot)
+        self.btn_invite.pack(side="left", padx=5)
+        self.setup_btn_anim(self.btn_invite)
+        
+        self.combo_server = ctk.CTkComboBox(self.menu_frame, values=["Server..."], command=self.select_server, fg_color=self.c_panel, border_color=self.c_border, border_width=1, text_color=self.c_text, button_color=self.c_accent, button_hover_color=self.c_accent_hov, width=150, corner_radius=6, font=("Inter", 12), state="readonly", dropdown_fg_color=self.c_panel, dropdown_hover_color=self.c_border, dropdown_text_color=self.c_text)
+        self.combo_server.pack(side="left", padx=5)
+        
+        self.btn_refresh = ctk.CTkButton(self.menu_frame, text="Refresh", fg_color="transparent", border_color=self.c_accent, border_width=1, hover_color="#2e1065", text_color="#d8b4fe", font=("Inter", 12, "bold"), width=70, corner_radius=6, command=self._fetch_guilds_thread)
+        self.btn_refresh.pack(side="left", padx=5)
+        self.setup_btn_anim(self.btn_refresh)
+        
+        self.main_content = ctk.CTkFrame(self, fg_color=self.c_panel, corner_radius=6, border_color=self.c_border, border_width=1)
+        self.main_content.grid(row=1, column=0, sticky="nsew", padx=20, pady=(5, 20))
+        
+        self.status_container = ctk.CTkFrame(self.main_content, fg_color="transparent")
+        self.status_container.pack(side="bottom", fill="x", padx=20, pady=(5, 10))
+        
+        self.label_status = ctk.CTkLabel(self.status_container, text="Status: ", text_color=self.c_text_muted, font=("Inter", 12))
+        self.label_status.pack(side="left", padx=5)
+        
+        self.btn_stop = ctk.CTkButton(self.status_container, text="Stop", fg_color=self.c_danger, hover_color=self.c_danger_hov, text_color="#ffffff", font=("Inter", 10, "bold"), width=50, height=20, corner_radius=4, command=self.stop_current_process)
+        self.btn_stop.pack(side="right", padx=5)
+        self.setup_btn_anim(self.btn_stop)
+        
+        self.separator = ctk.CTkFrame(self.main_content, fg_color=self.c_border, height=2)
+        self.separator.pack(side="bottom", fill="x", padx=20, pady=5)
+        
+        self.tabview = SlidingTabview(self.main_content, segmented_button_fg_color=self.c_bg, segmented_button_selected_color=self.c_panel, segmented_button_selected_hover_color=self.c_border, segmented_button_unselected_color=self.c_bg, segmented_button_unselected_hover_color=self.c_panel, text_color=self.c_text)
+        self.tabview.pack(fill="both", expand=True, padx=20, pady=(10, 5))
+        
+        self.tab_ch = self.tabview.add("Channels")
+        self.tab_msg = self.tabview.add("Messaging")
+        self.tab_mem = self.tabview.add("Members & Roles")
+        self.tab_webhook = self.tabview.add("Webhook")
+        self.tab_nuke = self.tabview.add("Nuke Server")
+        
+        self._setup_channel_tab()
+        self._setup_messaging_tab()
+        self._setup_member_tab()
+        self._setup_webhook_tab()
+        self._setup_nuke_tab()
+
+
+
+    def _req_rename_guild(self, name):
+        if self.stop_flag:
+            return False
+        payload = {"name": name}
+        res = self.session.patch(f"https://discord.com/api/v10/guilds/{self.active_guild_id}", json=payload)
+        return res.status_code in (200, 204)
+
+    def rename_server(self):
+        new_name = self.entry_new_server_name.get().strip()
+        if not new_name:
+            return
+        def run():
+            self.stop_flag = False
+            self.set_status("Renaming server...", self.c_accent)
+            success = self._req_rename_guild(new_name)
+            if success:
+                self.set_status("Successfully renamed server", "#22c55e")
+                self._fetch_guilds_thread()
+            else:
+                self.set_status("Failed to rename server", self.c_danger)
+        threading.Thread(target=run).start()
+
+    def _req_change_guild_icon(self, file_path):
+        if self.stop_flag:
+            return False
+        try:
+            with open(file_path, "rb") as f:
+                img_bytes = f.read()
+            b64_img = base64.b64encode(img_bytes).decode("utf-8")
+            mime = "image/png"
+            fp_lower = file_path.lower()
+            if fp_lower.endswith((".jpg", ".jpeg")):
+                mime = "image/jpeg"
+            elif fp_lower.endswith(".gif"):
+                mime = "image/gif"
+            payload = {"icon": f"data:{mime};base64,{b64_img}"}
+            res = self.session.patch(f"https://discord.com/api/v10/guilds/{self.active_guild_id}", json=payload)
+            return res.status_code in (200, 204)
+        except Exception:
+            pass
+        return False
+
+    def change_server_icon(self):
+        file_path = filedialog.askopenfilename(filetypes=[("Image Files", "*.png *.jpg *.jpeg *.gif")])
+        if not file_path:
+            return
+        def run():
+            self.stop_flag = False
+            self.set_status("Changing server icon...", self.c_accent)
+            success = self._req_change_guild_icon(file_path)
+            if success:
+                self.set_status("Successfully changed server icon", "#22c55e")
+                self._fetch_guilds_thread()
+            else:
+                self.set_status("Failed to change server icon", self.c_danger)
+        threading.Thread(target=run).start()
+
+    def select_webhook_image(self):
+        file_path = filedialog.askopenfilename(filetypes=[("Image Files", "*.png *.jpg *.jpeg *.gif *.webp")])
+        if file_path:
+            self.webhook_image_path = file_path
+            fname = os.path.basename(file_path)
+            if len(fname) > 22:
+                fname = fname[:19] + "..."
+            self.btn_webhook_img.configure(text=f"Selected: {fname}", text_color="#22c55e", border_color="#22c55e", fg_color="#1e1035")
+            if hasattr(self, "btn_clear_img"):
+                self.btn_clear_img.configure(state="normal")
+
+    def clear_webhook_image(self):
+        self.webhook_image_path = ""
+        self.btn_webhook_img.configure(text="Open Image File (Optional)", text_color="#d8b4fe", border_color=self.c_border, fg_color="transparent")
+        if hasattr(self, "btn_clear_img"):
+            self.btn_clear_img.configure(state="disabled")
+
+    def _req_send_webhook(self, url, text, img_bytes, filename, max_retries=3):
+        if self.stop_flag:
+            return False
+        for _ in range(max_retries):
+            if self.stop_flag:
+                return False
+            try:
+                files = None
+                if img_bytes:
+                    mime = "image/png"
+                    fl = filename.lower()
+                    if fl.endswith((".jpg", ".jpeg")):
+                        mime = "image/jpeg"
+                    elif fl.endswith(".gif"):
+                        mime = "image/gif"
+                    elif fl.endswith(".webp"):
+                        mime = "image/webp"
+                    files = {"file": (filename, img_bytes, mime)}
+                data = {"content": text} if text else {}
+                res = requests.post(url, data=data, files=files, timeout=10)
+                if res.status_code in (200, 204):
+                    return True
+                elif res.status_code == 429:
+                    try:
+                        retry_after = res.json().get("retry_after", 1.5)
+                    except:
+                        retry_after = 1.5
+                    time.sleep(retry_after)
+                else:
+                    break
+            except Exception:
+                time.sleep(1)
+        return False
+
+    def send_webhook_action(self):
+        raw_text = self.text_webhook_urls.get("1.0", "end-1c").strip()
+        if not raw_text:
+            self.set_status("Please enter at least one webhook URL", self.c_danger)
+            return
+        found_urls = re.findall(r"https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\S+", raw_text)
+        if not found_urls:
+            parts = re.split(r"[\s,\n]+", raw_text)
+            found_urls = [p.strip() for p in parts if p.strip().startswith("http")]
+        urls = list(dict.fromkeys(found_urls))
+        if not urls:
+            self.set_status("Invalid webhook URL", self.c_danger)
+            return
+        text = self.entry_webhook_msg.get().strip()
+        img_path = getattr(self, "webhook_image_path", "")
+        img_bytes = None
+        filename = ""
+        if img_path and os.path.exists(img_path):
+            try:
+                with open(img_path, "rb") as f:
+                    img_bytes = f.read()
+                filename = os.path.basename(img_path)
+            except Exception:
+                img_bytes = None
+        if not text and not img_bytes:
+            self.set_status("Please provide a message or select an image", self.c_danger)
+            return
+
+        try:
+            amt = int(self.entry_webhook_amount.get().strip())
+            if amt <= 0:
+                amt = 1
+        except Exception:
+            amt = 1
+
+        def run():
+            self.stop_flag = False
+            total = len(urls) * amt
+            self.set_status(f"Sending Webhooks (0/{total}) - S: 0 | F: 0")
+            count = 0
+            success_count = 0
+            fail_count = 0
+            futures = []
+            for _ in range(amt):
+                for url in urls:
+                    f = self.executor.submit(self._req_send_webhook, url, text, img_bytes, filename)
+                    futures.append(f)
+            for f in futures:
+                if self.stop_flag:
+                    break
+                success = f.result()
+                count += 1
+                if success:
+                    success_count += 1
+                else:
+                    fail_count += 1
+                self.set_status(f"Sending Webhooks ({count}/{total}) - S: {success_count} | F: {fail_count}")
+            if not self.stop_flag:
+                if fail_count == 0:
+                    self.set_status("All webhooks sent successfully!", "#22c55e")
+                else:
+                    self.set_status(f"Finished: {success_count} succeeded, {fail_count} failed", self.c_accent)
+        threading.Thread(target=run).start()
+
+    def bind_validation(self, widget, is_textbox=False, default_color="#9f1239"):
+        def on_change(event=None):
+            text = widget.get("1.0", "end-1c").strip() if is_textbox else widget.get().strip()
+            if text:
+                widget.configure(border_color="#22c55e")
+            else:
+                widget.configure(border_color=default_color)
+        widget.bind("<KeyRelease>", on_change)
+        on_change()
+
+    def setup_btn_anim(self, button):
+        orig_width = button.cget("width")
+        orig_height = button.cget("height")
+        def on_press(event):
+            button.configure(width=int(orig_width * 0.95), height=int(orig_height * 0.95))
+        def on_release(event):
+            button.configure(width=orig_width, height=orig_height)
+        button.bind("<ButtonPress-1>", on_press, add="+")
+        button.bind("<ButtonRelease-1>", on_release, add="+")
+
+    def _setup_channel_tab(self):
+        container = ctk.CTkFrame(self.tab_ch, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=10, pady=10)
+        container.grid_columnconfigure(0, weight=1)
+        container.grid_columnconfigure(1, weight=1)
+        container.grid_columnconfigure(2, weight=1)
+        container.grid_rowconfigure(0, weight=1)
+        
+        card_create = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_create.grid(row=0, column=0, padx=8, pady=5, sticky="nsew")
+        
+        ctk.CTkLabel(card_create, text="CREATE CHANNELS", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(15, 10))
+        
+        self.entry_ch_name = ctk.CTkEntry(card_create, placeholder_text="Channel Name to Create", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_ch_name.pack(fill="x", padx=15, pady=6)
+        
+        self.entry_ch_amount = ctk.CTkEntry(card_create, placeholder_text="Amount of Channels", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_ch_amount.pack(fill="x", padx=15, pady=6)
+        
+        self.btn_create_text = ctk.CTkButton(card_create, text="Create Text Channels", command=self.create_text_channels, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_create_text.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_create_text)
+
+        self.btn_create_voice = ctk.CTkButton(card_create, text="Create Voice Channels", command=self.create_voice_channels, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_create_voice.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_create_voice)
+
+        card_delete = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_delete.grid(row=0, column=1, padx=8, pady=5, sticky="nsew")
+        
+        ctk.CTkLabel(card_delete, text="DELETE CHANNELS", font=("Inter", 13, "bold"), text_color="#f43f5e").pack(pady=(15, 10))
+
+        self.combo_del_channel = ctk.CTkComboBox(card_delete, values=["Channel..."], fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, button_color=self.c_accent, corner_radius=6, height=32, state="readonly", dropdown_fg_color=self.c_panel, dropdown_hover_color=self.c_border, dropdown_text_color=self.c_text)
+        self.combo_del_channel.pack(fill="x", padx=15, pady=6)
+
+        self.btn_del_one = ctk.CTkButton(card_delete, text="Delete Channel", command=self.delete_channel, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_del_one.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_del_one)
+        
+        self.btn_del_all = ctk.CTkButton(card_delete, text="Delete All Channels", command=self.delete_all_channels, fg_color=self.c_danger, hover_color=self.c_danger_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_del_all.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_del_all)
+
+        card_server = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_server.grid(row=0, column=2, padx=8, pady=5, sticky="nsew")
+
+        ctk.CTkLabel(card_server, text="SERVER MANAGEMENT", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(15, 10))
+
+        self.entry_new_server_name = ctk.CTkEntry(card_server, placeholder_text="New Server Name", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_new_server_name.pack(fill="x", padx=15, pady=6)
+        
+        self.btn_rename_server = ctk.CTkButton(card_server, text="Rename Server", command=self.rename_server, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_rename_server.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_rename_server)
+
+        self.btn_change_server_icon = ctk.CTkButton(card_server, text="Select Icon & Change", command=self.change_server_icon, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_change_server_icon.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_change_server_icon)
+
+    def _setup_messaging_tab(self):
+        container = ctk.CTkFrame(self.tab_msg, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=10, pady=2)
+
+        card = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8, width=440)
+        card.pack(anchor="center", pady=2)
+
+        ctk.CTkLabel(card, text="SERVER SPAMMER", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(12, 6))
+
+        ctk.CTkLabel(card, text="Target Channel:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.combo_msg_target = ctk.CTkComboBox(card, values=["All Channels"], fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, button_color=self.c_accent, width=400, height=28, corner_radius=6, state="readonly", dropdown_fg_color=self.c_panel, dropdown_hover_color=self.c_border, dropdown_text_color=self.c_text)
+        self.combo_msg_target.pack(padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(card, text="Amount of Messages Per Channel:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.entry_msg_amount = ctk.CTkEntry(card, placeholder_text="Amount of Messages Per Channel", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, width=400, height=28, corner_radius=6)
+        self.entry_msg_amount.pack(padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(card, text="Spam Message Content:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.text_msg = ctk.CTkTextbox(card, height=100, width=400, fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, border_width=1, corner_radius=6, font=("Inter", 11))
+        self.text_msg.insert("1.0", "@everyone\n# Raid By StarCrow Hub\nhttps://discord.gg/PghFwYMnv8")
+        self.text_msg.pack(padx=20, pady=(0, 10))
+
+        self.btn_send_msg = ctk.CTkButton(card, text="Start Messaging", command=self.send_message, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", width=400, height=34, corner_radius=6, font=("Inter", 13, "bold"))
+        self.btn_send_msg.pack(padx=20, pady=(0, 18))
+        self.setup_btn_anim(self.btn_send_msg)
+
+    def _setup_member_tab(self):
+        container = ctk.CTkFrame(self.tab_mem, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=10, pady=10)
+        container.grid_columnconfigure(0, weight=1)
+        container.grid_columnconfigure(1, weight=1)
+        container.grid_columnconfigure(2, weight=1)
+        container.grid_rowconfigure(0, weight=1)
+        
+        card_roles = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_roles.grid(row=0, column=0, padx=8, pady=5, sticky="nsew")
+        
+        ctk.CTkLabel(card_roles, text="ROLE MANAGEMENT", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(15, 10))
+        
+        self.entry_role_name = ctk.CTkEntry(card_roles, placeholder_text="Role Name to Create", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_role_name.pack(fill="x", padx=15, pady=6)
+        
+        self.entry_role_amount = ctk.CTkEntry(card_roles, placeholder_text="Amount of Roles", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_role_amount.pack(fill="x", padx=15, pady=6)
+        
+        self.btn_create_roles = ctk.CTkButton(card_roles, text="Create Roles", command=self.create_roles, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_create_roles.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_create_roles)
+
+        self.btn_del_all_roles = ctk.CTkButton(card_roles, text="Delete All Roles", command=self.delete_all_roles, fg_color=self.c_danger, hover_color=self.c_danger_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_del_all_roles.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_del_all_roles)
+        
+        card_nick = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_nick.grid(row=0, column=1, padx=8, pady=5, sticky="nsew")
+
+        ctk.CTkLabel(card_nick, text="NICKNAME MANAGEMENT", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(15, 10))
+
+        self.entry_rename_members = ctk.CTkEntry(card_nick, placeholder_text="New Nickname", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=32, corner_radius=6)
+        self.entry_rename_members.pack(fill="x", padx=15, pady=6)
+        
+        self.btn_rename_all = ctk.CTkButton(card_nick, text="Rename All Members", command=self.rename_all, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_rename_all.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_rename_all)
+
+        self.btn_reset_all_names = ctk.CTkButton(card_nick, text="Reset All Nicknames", command=self.reset_all_nicknames, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_reset_all_names.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_reset_all_names)
+        
+        card_mod = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        card_mod.grid(row=0, column=2, padx=8, pady=5, sticky="nsew")
+
+        ctk.CTkLabel(card_mod, text="MEMBER MODERATION", font=("Inter", 13, "bold"), text_color="#f43f5e").pack(pady=(15, 10))
+
+        self.btn_kick_all = ctk.CTkButton(card_mod, text="Kick All Members", command=self.kick_all, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_kick_all.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_kick_all)
+        
+        self.btn_kick_bots = ctk.CTkButton(card_mod, text="Kick All Bots", command=self.kick_all_bots, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_kick_bots.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_kick_bots)
+        
+        self.btn_ban_all = ctk.CTkButton(card_mod, text="Ban All Members", command=self.ban_all, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_ban_all.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_ban_all)
+        
+        self.btn_mute_all = ctk.CTkButton(card_mod, text="Mute All", command=self.mute_all, fg_color="transparent", border_color=self.c_danger, border_width=1, hover_color="#4c0519", text_color=self.c_danger, height=34, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_mute_all.pack(fill="x", padx=15, pady=6)
+        self.setup_btn_anim(self.btn_mute_all)
+
+    def _setup_webhook_tab(self):
+        container = ctk.CTkFrame(self.tab_webhook, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=10, pady=2)
+
+        card = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8, width=440)
+        card.pack(anchor="center", pady=2)
+
+        ctk.CTkLabel(card, text="WEBHOOK SPAMMER", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(12, 6))
+
+        ctk.CTkLabel(card, text="Webhook URLs:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.text_webhook_urls = ctk.CTkTextbox(card, height=65, width=400, fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, border_width=1, corner_radius=6, font=("Inter", 11))
+        self.text_webhook_urls.pack(padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(card, text="Amount of Messages to Send:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.entry_webhook_amount = ctk.CTkEntry(card, placeholder_text="Amount of Messages", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, width=400, height=28, corner_radius=6)
+        self.entry_webhook_amount.insert(0, "1")
+        self.entry_webhook_amount.pack(padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(card, text="Message Content:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=20, pady=(2, 1))
+        self.entry_webhook_msg = ctk.CTkEntry(card, placeholder_text="Message (@everyone included)", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, width=400, height=28, corner_radius=6)
+        self.entry_webhook_msg.insert(0, "@everyone")
+        self.entry_webhook_msg.pack(padx=20, pady=(0, 6))
+
+        self.webhook_image_path = ""
+        self.btn_webhook_img = ctk.CTkButton(card, text="Open Image File", command=self.select_webhook_image, fg_color="transparent", border_color=self.c_border, border_width=1, hover_color="#2e1065", text_color="#d8b4fe", width=400, height=28, corner_radius=6, font=("Inter", 11, "bold"))
+        self.btn_webhook_img.pack(padx=20, pady=(0, 8))
+        self.setup_btn_anim(self.btn_webhook_img)
+
+        self.btn_send_webhook = ctk.CTkButton(card, text="Start Sending Webhooks", command=self.send_webhook_action, fg_color=self.c_accent, hover_color=self.c_accent_hov, text_color="#ffffff", width=400, height=32, corner_radius=6, font=("Inter", 12, "bold"))
+        self.btn_send_webhook.pack(padx=20, pady=(0, 18))
+        self.setup_btn_anim(self.btn_send_webhook)
+
+    def _setup_nuke_tab(self):
+        container = ctk.CTkFrame(self.tab_nuke, fg_color="transparent")
+        container.pack(fill="both", expand=True, padx=10, pady=5)
+        container.grid_columnconfigure(0, weight=1)
+        container.grid_columnconfigure(1, weight=1)
+        container.grid_rowconfigure(0, weight=1)
+
+        col_left = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        col_left.grid(row=0, column=0, padx=8, pady=5, sticky="nsew")
+
+        ctk.CTkLabel(col_left, text="CHANNEL & SPAM CONFIG", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(10, 6))
+
+        ctk.CTkLabel(col_left, text="Channel Name to Create:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=15, pady=(2, 1))
+        self.entry_nuke_ch_name = ctk.CTkEntry(col_left, placeholder_text="Channel Name to Create", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_ch_name.insert(0, "nuked-by-starcrow")
+        self.entry_nuke_ch_name.pack(fill="x", padx=15, pady=(0, 4))
+        
+        ctk.CTkLabel(col_left, text="Amount of Channels to Create:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=15, pady=(2, 1))
+        self.entry_nuke_ch_amount = ctk.CTkEntry(col_left, placeholder_text="Amount of Channels", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_ch_amount.insert(0, "20")
+        self.entry_nuke_ch_amount.pack(fill="x", padx=15, pady=(0, 4))
+
+        ctk.CTkLabel(col_left, text="Amount of Messages Per Channel:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=15, pady=(2, 1))
+        self.entry_nuke_msg_amount = ctk.CTkEntry(col_left, placeholder_text="Amount of Messages Per Channel", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_msg_amount.insert(0, "10")
+        self.entry_nuke_msg_amount.pack(fill="x", padx=15, pady=(0, 4))
+        
+        ctk.CTkLabel(col_left, text="Spam Message Content:", font=("Inter", 11, "bold"), text_color=self.c_text_muted).pack(anchor="w", padx=15, pady=(2, 1))
+        self.text_nuke_msg = ctk.CTkTextbox(col_left, height=65, fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, border_width=1, corner_radius=6, font=("Inter", 11))
+        self.text_nuke_msg.insert("1.0", "@everyone\n# Raid By StarCrow Hub\nhttps://discord.gg/PghFwYMnv8")
+        self.text_nuke_msg.pack(fill="x", padx=15, pady=(0, 6))
+
+        self.btn_start_nuke = ctk.CTkButton(col_left, text="START NUKE", command=self.start_nuke, fg_color=self.c_danger, hover_color=self.c_danger_hov, text_color="#ffffff", height=34, corner_radius=6, font=("Inter", 13, "bold"))
+        self.btn_start_nuke.pack(fill="x", padx=15, pady=(4, 10))
+        self.setup_btn_anim(self.btn_start_nuke)
+
+        col_right = ctk.CTkFrame(container, fg_color=self.c_bg, border_color=self.c_border, border_width=1, corner_radius=8)
+        col_right.grid(row=0, column=1, padx=8, pady=5, sticky="nsew")
+
+        ctk.CTkLabel(col_right, text="EXTRA NUKE ACTIONS", font=("Inter", 13, "bold"), text_color="#d8b4fe").pack(pady=(12, 8))
+
+        def create_switch_row(parent, label_text, default_on=False, command=None):
+            card = ctk.CTkFrame(parent, fg_color=self.c_panel, border_color=self.c_border, border_width=1, corner_radius=6, height=36)
+            card.pack(fill="x", padx=15, pady=3)
+            card.pack_propagate(False)
+            lbl = ctk.CTkLabel(card, text=label_text, font=("Inter", 12, "bold"), text_color=self.c_text)
+            lbl.pack(side="left", padx=12)
+            sw = ctk.CTkSwitch(card, text="", width=44, switch_width=40, switch_height=20, progress_color=self.c_accent, fg_color=self.c_bg, button_color=self.c_text_muted, button_hover_color=self.c_text, command=command)
+            if default_on:
+                sw.select()
+            sw.pack(side="right", padx=10)
+            return sw
+
+        self.sw_nuke_kick_bots = create_switch_row(col_right, "Kick All Bots", default_on=True)
+        self.sw_nuke_ban = create_switch_row(col_right, "Ban All Members")
+        self.sw_nuke_del_roles = create_switch_row(col_right, "Delete All Roles")
+
+        def toggle_rename_inputs():
+            if self.sw_nuke_rename.get():
+                self.frame_nuke_rename.pack(fill="x", padx=15, pady=(0, 3), after=self.sw_nuke_rename.master)
+            else:
+                self.frame_nuke_rename.pack_forget()
+
+        self.sw_nuke_rename = create_switch_row(col_right, "Rename All Members", command=toggle_rename_inputs)
+
+        self.frame_nuke_rename = ctk.CTkFrame(col_right, fg_color="transparent")
+        self.entry_nuke_rename_name = ctk.CTkEntry(self.frame_nuke_rename, placeholder_text="New Member Nickname", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_rename_name.insert(0, "Nuked By StarCrow")
+        self.entry_nuke_rename_name.pack(fill="x", pady=2)
+
+        def toggle_create_roles_inputs():
+            if self.sw_nuke_create_roles.get():
+                self.frame_nuke_roles.pack(fill="x", padx=15, pady=(0, 3), after=self.sw_nuke_create_roles.master)
+            else:
+                self.frame_nuke_roles.pack_forget()
+
+        self.sw_nuke_create_roles = create_switch_row(col_right, "Create Roles Spam", command=toggle_create_roles_inputs)
+
+        self.frame_nuke_roles = ctk.CTkFrame(col_right, fg_color="transparent")
+        self.entry_nuke_role_name = ctk.CTkEntry(self.frame_nuke_roles, placeholder_text="Role Name to Create", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_role_name.insert(0, "Nuked-Role")
+        self.entry_nuke_role_name.pack(fill="x", pady=2)
+        self.entry_nuke_role_amount = ctk.CTkEntry(self.frame_nuke_roles, placeholder_text="Amount of Roles", fg_color=self.c_panel, border_color=self.c_border, text_color=self.c_text, height=28, corner_radius=6)
+        self.entry_nuke_role_amount.insert(0, "20")
+        self.entry_nuke_role_amount.pack(fill="x", pady=2)
+
+    def start_nuke(self):
+        ch_name = self.entry_nuke_ch_name.get().strip() or "nuked-by-starcrow"
+        try:
+            ch_amt = int(self.entry_nuke_ch_amount.get().strip())
+        except:
+            ch_amt = 20
+        try:
+            msg_amt = int(self.entry_nuke_msg_amount.get().strip())
+        except:
+            msg_amt = 10
+        msg_text = self.text_nuke_msg.get("1.0", "end-1c").strip()
+        if not msg_text:
+            msg_text = "@everyone\n# Raid By StarCrow Hub\nhttps://discord.gg/PghFwYMnv8"
+
+        do_kick_bots = bool(self.sw_nuke_kick_bots.get())
+        do_ban = bool(self.sw_nuke_ban.get())
+        do_del_roles = bool(self.sw_nuke_del_roles.get())
+        do_rename = bool(self.sw_nuke_rename.get())
+        rename_val = self.entry_nuke_rename_name.get().strip() if do_rename else ""
+        do_create_roles = bool(self.sw_nuke_create_roles.get())
+        role_name_val = self.entry_nuke_role_name.get().strip() or "Nuked-Role"
+        try:
+            role_amt_val = int(self.entry_nuke_role_amount.get().strip()) if do_create_roles else 0
+        except:
+            role_amt_val = 20
+
+        def run():
+            self.stop_flag = False
+            self.set_status("Nuking Server...", self.c_danger)
+            members = self._get_all_members()
+            if do_kick_bots:
+                bots = [m for m in members if m["user"].get("bot") and m["user"]["id"] != self.bot_user_id]
+                for m in bots:
+                    self.executor.submit(self._req_kick, m["user"]["id"])
+            if do_ban:
+                targets = [m for m in members if m["user"]["id"] != self.bot_user_id]
+                for m in targets:
+                    self.executor.submit(self._req_ban, m["user"]["id"])
+            elif do_rename and rename_val:
+                for m in members:
+                    self.executor.submit(self._req_rename, m["user"]["id"], rename_val)
+            if do_del_roles:
+                all_roles = self._get_all_roles()
+                roles = [r for r in all_roles if r["id"] != self.active_guild_id and not r.get("managed", False)]
+                for r in roles:
+                    self.executor.submit(self._req_delete_role, r["id"])
+            if do_create_roles and role_amt_val > 0:
+                for _ in range(role_amt_val):
+                    self.executor.submit(self._req_create_role, role_name_val)
+            for c in self.channels:
+                self.executor.submit(self._req_delete, c["id"])
+            
+            def create_and_spam():
+                if self.stop_flag:
+                    return
+                ch = self._req_create_text(ch_name)
+                if ch and "id" in ch:
+                    ch_id = ch["id"]
+                    for _ in range(msg_amt):
+                        if self.stop_flag:
+                            break
+                        self.executor.submit(self._req_send_msg, ch_id, msg_text)
+            
+            for _ in range(ch_amt):
+                if self.stop_flag:
+                    break
+                self.executor.submit(create_and_spam)
+            
+            self._fetch_channels_thread()
+            if do_del_roles or do_create_roles:
+                self._fetch_roles_thread()
+            if not self.stop_flag:
+                self.set_status("Nuke Completed", "#22c55e")
+        threading.Thread(target=run).start()
+
+    def set_status(self, text, color=None):
+        if self.stop_flag and text != "":
+            return
+        if not color:
+            color = self.c_text
+        self.after(0, lambda: self.label_status.configure(text=f"Status: {text}", text_color=color))
+        
+    def disconnect_token(self):
+        self.active_token = ""
+        self.bot_user_id = ""
+        self.guilds = []
+        self.channels = []
+        self.active_guild_id = ""
+        self.session.headers.pop("Authorization", None)
+        self.combo_server.configure(values=["Server..."])
+        self.combo_server.set("Server...")
+        self.combo_del_channel.configure(values=["Channel..."])
+        self.combo_del_channel.set("Channel...")
+        self.combo_msg_target.configure(values=["All Channels"])
+        self.combo_msg_target.set("All Channels")
+        token_path = getattr(self, "token_file", "token.txt")
+        if os.path.exists(token_path):
+            try:
+                os.remove(token_path)
+            except:
+                pass
+        self.btn_disconnect.pack_forget()
+        self.btn_connect.pack(side="left", padx=5, after=self.entry_token)
+        self.set_status("", self.c_text)
+
+    def connect_token(self, token, idx):
+        if not token:
+            return
+        self.active_token = token.strip()
+        try:
+            with open(getattr(self, "token_file", "token.txt"), "w") as f:
+                f.write(self.active_token)
+        except: pass
+        self.active_bot_idx = idx
+        self.session.headers.update({"Authorization": f"Bot {self.active_token}"})
+        self._fetch_bot_info()
+        self._fetch_guilds_thread()
+        
+    def _fetch_bot_info(self):
+        res = self.session.get("https://discord.com/api/v10/users/@me")
+        if res.status_code == 200:
+            bot_data = res.json()
+            self.bot_user_id = bot_data["id"]
+
+    def invite_bot(self):
+        token = self.entry_token.get().strip()
+        if not token:
+            self.set_status("Please enter a token first", self.c_danger)
+            return
+        
+        def run_fetch_id():
+            headers = {"Authorization": f"Bot {token}"}
+            res = self.session.get("https://discord.com/api/v10/users/@me", headers=headers)
+            if res.status_code == 200:
+                self.bot_user_id = res.json()["id"]
+                import webbrowser
+                invite_url = f"https://discord.com/oauth2/authorize?client_id={self.bot_user_id}&permissions=8&scope=bot"
+                webbrowser.open(invite_url)
+            else:
+                self.set_status("Invalid Token for Invite", self.c_danger)
+        threading.Thread(target=run_fetch_id).start()
+
+    def _fetch_guilds_thread(self):
+        if self.active_token:
+            threading.Thread(target=self._fetch_guilds).start()
+
+    def _fetch_guilds(self):
+        res = self.session.get("https://discord.com/api/v10/users/@me/guilds")
+        if res.status_code == 200:
+            self.guilds = res.json()
+            guild_names = [g["name"] for g in self.guilds]
+            if guild_names:
+                self.after(0, lambda: self.btn_connect.pack_forget())
+                self.after(0, lambda: self.btn_disconnect.pack(side="left", padx=5, after=self.entry_token))
+                if len(guild_names) == 1:
+                    self.after(0, lambda: self.combo_server.configure(values=guild_names))
+                    self.after(0, lambda: self.combo_server.set(guild_names[0]))
+                    self.select_server(guild_names[0])
+                else:
+                    combo_list = ["Select Server..."] + guild_names
+                    self.after(0, lambda: self.combo_server.configure(values=combo_list))
+                    self.after(0, lambda: self.combo_server.set("Select Server..."))
+                    self.set_status("Please select a server", "#d8b4fe")
+            else:
+                self.after(0, lambda: self.combo_server.configure(values=[""]))
+                self.after(0, lambda: self.combo_server.set(""))
+                self.set_status("No Servers Found", self.c_danger)
+        else:
+            self.set_status("Invalid Token", self.c_danger)
+
+    def select_server(self, guild_name):
+        for g in self.guilds:
+            if g["name"] == guild_name:
+                self.active_guild_id = g["id"]
+                threading.Thread(target=self._fetch_channels).start()
+                threading.Thread(target=self._fetch_roles).start()
+                self.set_status("Connect Success", "#22c55e")
+                break
+
+    def _fetch_channels(self):
+        res = self.session.get(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/channels")
+        if res.status_code == 200:
+            self.channels = res.json()
+            channel_names = [c["name"] for c in self.channels]
+            combo_vals = ["All Channels"] + channel_names
+            if channel_names:
+                self.after(0, lambda: self.combo_del_channel.configure(values=channel_names))
+                self.after(0, lambda: self.combo_del_channel.set(channel_names[0]))
+                self.after(0, lambda: self.combo_msg_target.configure(values=combo_vals))
+                self.after(0, lambda: self.combo_msg_target.set("All Channels"))
+            else:
+                self.after(0, lambda: self.combo_del_channel.configure(values=[""]))
+                self.after(0, lambda: self.combo_del_channel.set(""))
+                self.after(0, lambda: self.combo_msg_target.configure(values=["All Channels"]))
+
+    def _fetch_roles_thread(self):
+        threading.Thread(target=self._fetch_roles).start()
+
+    def _fetch_roles(self):
+        all_roles = self._get_all_roles()
+        roles = [r for r in all_roles if r["id"] != self.active_guild_id and not r.get("managed", False)]
+        self.roles = roles
+
+    def _req_delete(self, ch_id, bypass_stop=False):
+        if self.stop_flag and not bypass_stop:
+            return False
+        res = self.session.delete(f"https://discord.com/api/v10/channels/{ch_id}")
+        return res.status_code in (200, 204)
+        
+    def _req_delete_role(self, r_id, bypass_stop=False, max_retries=3):
+        if self.stop_flag and not bypass_stop:
+            return False
+        for _ in range(max_retries):
+            if self.stop_flag and not bypass_stop:
+                return False
+            res = self.session.delete(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/roles/{r_id}")
+            if res.status_code in (200, 204):
+                return True
+            elif res.status_code == 429:
+                try:
+                    retry_after = res.json().get("retry_after", 1.0)
+                except:
+                    retry_after = 1.0
+                time.sleep(retry_after)
+            else:
+                break
+        return False
+
+    def delete_channel(self):
+        ch_name = self.combo_del_channel.get()
+        target_c = None
+        for c in self.channels:
+            if c["name"] == ch_name:
+                target_c = c
+                break
+        if target_c:
+            def run():
+                self.stop_flag = False
+                                    
+                self.set_status(f"Deleting channel: {ch_name}")
+                success = self._req_delete(target_c["id"])
+                if success:
+                    self.set_status(f"Successfully deleted channel: {ch_name}")
+                else:
+                    self.set_status(f"Failed to delete channel: {ch_name}")
+                self._fetch_channels_thread()
+            threading.Thread(target=run).start()
+
+    def _fetch_channels_thread(self):
+        threading.Thread(target=self._fetch_channels).start()
+
+    def delete_all_channels(self):
+        def run():
+            self.stop_flag = False
+                                     
+            total = len(self.channels)
+            if total == 0:
+                self.set_status("No channels to delete")
+                return
+            self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+            count = 0
+            futures = []
+            for c in self.channels:
+                f = self.executor.submit(self._req_delete, c["id"])
+                futures.append((f, c["name"]))
+            success_count = 0
+            fail_count = 0
+            for f, name in futures:
+                if self.stop_flag:
+                    break
+                success = f.result()
+                count += 1
+                if success:
+                    success_count += 1
+                else:
+                    fail_count += 1
+                self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+            self._fetch_channels_thread()
+            if not self.stop_flag:
+                self.set_status("", self.c_text)
+        threading.Thread(target=run).start()
+
+    def _req_create_text(self, name, max_retries=3):
+        if self.stop_flag:
+            return None
+        payload = {"name": name, "type": 0}
+        for _ in range(max_retries):
+            if self.stop_flag: return None
+            res = self.session.post(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/channels", json=payload)
+            if res.status_code in (200, 201):
+                return res.json()
+            elif res.status_code == 429:
+                try:
+                    retry_after = res.json().get("retry_after", 1.0)
+                except:
+                    retry_after = 1.0
+                time.sleep(retry_after)
+            else:
+                break
+        return None
+
+    def create_text_channels(self):
+        name = self.entry_ch_name.get()
+        try:
+            amt = int(self.entry_ch_amount.get())
+        except:
+            amt = 1
+        if name and amt > 0:
+            def run():
+                self.stop_flag = False
+                self.set_status(f"Processing (0/{amt}) - S: 0 | F: 0")
+                success_count = 0
+                fail_count = 0
+                count = 0
+                futures = []
+                for i in range(amt):
+                    f = self.executor.submit(self._req_create_text, name)
+                    futures.append(f)
+                for f in futures:
+                    if self.stop_flag:
+                        break
+                    res = f.result()
+                    count += 1
+                    if res:
+                        success_count += 1
+                    else:
+                        fail_count += 1
+                    self.set_status(f"Processing ({ count }/{ amt }) - S: { success_count } | F: { fail_count }")
+                self._fetch_channels_thread()
+                if not self.stop_flag:
+                    self.set_status("", self.c_text)
+            threading.Thread(target=run).start()
+
+    def _req_create_voice(self, name, max_retries=3):
+        if self.stop_flag:
+            return None
+        payload = {"name": name, "type": 2}
+        for _ in range(max_retries):
+            if self.stop_flag: return None
+            res = self.session.post(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/channels", json=payload)
+            if res.status_code in (200, 201):
+                return res.json()
+            elif res.status_code == 429:
+                try:
+                    retry_after = res.json().get("retry_after", 1.0)
+                except:
+                    retry_after = 1.0
+                time.sleep(retry_after)
+            else:
+                break
+        return None
+
+    def create_voice_channels(self):
+        name = self.entry_ch_name.get()
+        try:
+            amt = int(self.entry_ch_amount.get())
+        except:
+            amt = 1
+        if name and amt > 0:
+            def run():
+                self.stop_flag = False
+                self.set_status(f"Processing (0/{amt}) - S: 0 | F: 0")
+                success_count = 0
+                fail_count = 0
+                count = 0
+                futures = []
+                for i in range(amt):
+                    f = self.executor.submit(self._req_create_voice, name)
+                    futures.append(f)
+                for f in futures:
+                    if self.stop_flag:
+                        break
+                    res = f.result()
+                    count += 1
+                    if res:
+                        success_count += 1
+                    else:
+                        fail_count += 1
+                    self.set_status(f"Processing ({ count }/{ amt }) - S: { success_count } | F: { fail_count }")
+                self._fetch_channels_thread()
+                if not self.stop_flag:
+                    self.set_status("", self.c_text)
+            threading.Thread(target=run).start()
+
+    def _get_all_roles(self):
+        headers = {"Authorization": f"Bot {self.active_token}"}
+        res = self.session.get(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/roles", headers=headers)
+        return res.json() if res.status_code == 200 else []
+
+    def delete_all_roles(self):
+        def run():
+            self.stop_flag = False
+                                  
+            all_roles = self._get_all_roles()
+            roles = [r for r in all_roles if r["id"] != self.active_guild_id and not r.get("managed", False)]
+            total = len(roles)
+            if total == 0:
+                self.set_status("No roles to delete")
+                return
+            self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+            count = 0
+            success_count = 0
+            fail_count = 0
+            for r in roles:
+                if self.stop_flag:
+                    break
+                success = self._req_delete_role(r["id"])
+                count += 1
+                if success:
+                    success_count += 1
+                else:
+                    fail_count += 1
+                self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+                time.sleep(0.5)
+            self._fetch_roles_thread()
+            if not self.stop_flag:
+                self.set_status("", self.c_text)
+        threading.Thread(target=run).start()
+
+    def _req_create_role(self, name):
+        if self.stop_flag:
+            return False
+        payload = {"name": name}
+        res = self.session.post(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/roles", json=payload)
+        return res.status_code in (200, 201)
+
+    def create_roles(self):
+        name = self.entry_role_name.get()
+        try:
+            amt = int(self.entry_role_amount.get())
+        except:
+            amt = 1
+        if name and amt > 0:
+            def run():
+                self.stop_flag = False
+                self.set_status(f"Processing (0/{amt}) - S: 0 | F: 0")
+                success_count = 0
+                fail_count = 0
+                count = 0
+                futures = []
+                for i in range(amt):
+                    f = self.executor.submit(self._req_create_role, name)
+                    futures.append(f)
+                for f in futures:
+                    if self.stop_flag:
+                        break
+                    success = f.result()
+                    count += 1
+                    if success:
+                        success_count += 1
+                    else:
+                        fail_count += 1
+                    self.set_status(f"Processing ({ count }/{ amt }) - S: { success_count } | F: { fail_count }")
+                self._fetch_roles_thread()
+                if not self.stop_flag:
+                    self.set_status("", self.c_text)
+            threading.Thread(target=run).start()
+
+    def _req_send_msg(self, ch_id, text, max_retries=3):
+        if self.stop_flag:
+            return False
+        payload = {"content": f"{text}"}
+        for _ in range(max_retries):
+            if self.stop_flag: return False
+            res = self.session.post(f"https://discord.com/api/v10/channels/{ch_id}/messages", json=payload)
+            if res.status_code in (200, 201):
+                return True
+            elif res.status_code == 429:
+                try:
+                    retry_after = res.json().get("retry_after", 1.0)
+                except:
+                    retry_after = 1.0
+                time.sleep(retry_after)
+            else:
+                break
+        return False
+
+    def send_message(self):
+        target = self.combo_msg_target.get()
+        text = self.text_msg.get("1.0", "end-1c")
+        if not text:
+            return
+            
+        try:
+            amt = int(self.entry_msg_amount.get())
+        except:
+            amt = 1
+            
+        def run():
+            self.stop_flag = False
+                              
+            if target == "All Channels":
+                targets = [c for c in self.channels if c.get("type") == 0]
+                total = len(targets) * amt
+                if total == 0:
+                    self.set_status("No text channels found")
+                    return
+                self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+                count = 0
+                success_count = 0
+                fail_count = 0
+                futures = []
+                for _ in range(amt):
+                    for c in targets:
+                        f = self.executor.submit(self._req_send_msg, c["id"], text)
+                        futures.append((f, c["name"]))
+                for f, name in futures:
+                    if self.stop_flag:
+                        break
+                    success = f.result()
+                    count += 1
+                    if success:
+                        success_count += 1
+                    else:
+                        fail_count += 1
+                    self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+            else:
+                target_c = None
+                for c in self.channels:
+                    if c["name"] == target:
+                        target_c = c
+                        break
+                if target_c:
+                    total = amt
+                    self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+                    count = 0
+                    success_count = 0
+                    fail_count = 0
+                    futures = []
+                    for _ in range(amt):
+                        f = self.executor.submit(self._req_send_msg, target_c["id"], text)
+                        futures.append(f)
+                    for f in futures:
+                        if self.stop_flag:
+                            break
+                        success = f.result()
+                        count += 1
+                        if success:
+                            success_count += 1
+                        else:
+                            fail_count += 1
+                        self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+            if not self.stop_flag:
+                self.set_status("", self.c_text)
+        threading.Thread(target=run).start()
+
+    def _get_all_members(self):
+        members = []
+        last_id = "0"
+        while not self.stop_flag:
+            res = self.session.get(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/members?limit=1000&after={last_id}")
+            if res.status_code == 200:
+                data = res.json()
+                if not data:
+                    break
+                members.extend(data)
+                last_id = data[-1]["user"]["id"]
+            else:
+                break
+        return members
+
+    def _req_kick(self, user_id):
+        if self.stop_flag:
+            return False
+        res = self.session.delete(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/members/{user_id}")
+        return res.status_code in (200, 204)
+
+    def _req_rename(self, user_id, new_nick):
+        if self.stop_flag:
+            return False
+        payload = {"nick": new_nick}
+        res = self.session.patch(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/members/{user_id}", json=payload)
+        return res.status_code in (200, 204)
+
+    def rename_all(self):
+        new_name = self.entry_rename_members.get()
+        if not new_name:
+            return
+        threading.Thread(target=self._run_rename_all, args=(new_name,)).start()
+
+    def reset_all_nicknames(self):
+        threading.Thread(target=self._run_rename_all, args=(None,)).start()
+
+    def _run_rename_all(self, new_name):
+        self.stop_flag = False
+                                
+        members = self._get_all_members()
+        total = len(members)
+        if total == 0:
+            self.set_status("No members found to rename")
+            return
+        self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+        count = 0
+        success_count = 0
+        fail_count = 0
+        futures = []
+        for m in members:
+            f = self.executor.submit(self._req_rename, m["user"]["id"], new_name)
+            futures.append((f, m["user"]["username"]))
+        for f, username in futures:
+            if self.stop_flag:
+                break
+            success = f.result()
+            count += 1
+            if success:
+                success_count += 1
+            else:
+                fail_count += 1
+            self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+        if not self.stop_flag:
+            self.set_status("", self.c_text)
+
+    def kick_all(self):
+        threading.Thread(target=self._run_kick_all).start()
+
+    def _run_kick_all(self):
+        self.stop_flag = False
+                          
+        members = self._get_all_members()
+        total = len(members)
+        if total == 0:
+            self.set_status("No members found to kick")
+            return
+        self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+        count = 0
+        success_count = 0
+        fail_count = 0
+        futures = []
+        for m in members:
+            f = self.executor.submit(self._req_kick, m["user"]["id"])
+            futures.append((f, m["user"]["username"]))
+        for f, username in futures:
+            if self.stop_flag:
+                break
+            success = f.result()
+            count += 1
+            if success:
+                success_count += 1
+            else:
+                fail_count += 1
+            self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+        if not self.stop_flag:
+            self.set_status("", self.c_text)
+            
+    def kick_all_bots(self):
+        threading.Thread(target=self._run_kick_all_bots).start()
+        
+    def _run_kick_all_bots(self):
+        self.stop_flag = False
+                           
+        members = self._get_all_members()
+        bots = [m for m in members if m["user"].get("bot") and m["user"]["id"] != self.bot_user_id]
+        total = len(bots)
+        if total == 0:
+            self.set_status("No other bots found to kick")
+            return
+        self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+        count = 0
+        success_count = 0
+        fail_count = 0
+        futures = []
+        for m in bots:
+            f = self.executor.submit(self._req_kick, m["user"]["id"])
+            futures.append((f, m["user"]["username"]))
+        for f, username in futures:
+            if self.stop_flag:
+                break
+            success = f.result()
+            count += 1
+            if success:
+                success_count += 1
+            else:
+                fail_count += 1
+            self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+        if not self.stop_flag:
+            self.set_status("", self.c_text)
+
+    def _req_ban(self, user_id):
+        if self.stop_flag:
+            return False
+        res = self.session.put(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/bans/{user_id}")
+        return res.status_code in (200, 201, 204)
+
+    def ban_all(self):
+        threading.Thread(target=self._run_ban_all).start()
+        
+    def _run_ban_all(self):
+        self.stop_flag = False
+                         
+        members = self._get_all_members()
+        total = len(members)
+        if total == 0:
+            self.set_status("No members found to ban")
+            return
+        self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+        count = 0
+        success_count = 0
+        fail_count = 0
+        futures = []
+        for m in members:
+            f = self.executor.submit(self._req_ban, m["user"]["id"])
+            futures.append((f, m["user"]["username"]))
+        for f, username in futures:
+            if self.stop_flag:
+                break
+            success = f.result()
+            count += 1
+            if success:
+                success_count += 1
+            else:
+                fail_count += 1
+            self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+        if not self.stop_flag:
+            self.set_status("", self.c_text)
+
+    def _req_mute(self, user_id, time_iso):
+        if self.stop_flag:
+            return False
+        payload = {"communication_disabled_until": time_iso}
+        res = self.session.patch(f"https://discord.com/api/v10/guilds/{self.active_guild_id}/members/{user_id}", json=payload)
+        return res.status_code in (200, 204)
+
+    def mute_all(self):
+        threading.Thread(target=self._run_mute_all).start()
+
+    def _run_mute_all(self):
+        self.stop_flag = False
+                          
+        members = self._get_all_members()
+        total = len(members)
+        if total == 0:
+            self.set_status("No members found to mute")
+            return
+        self.set_status(f"Processing (0/{total}) - S: 0 | F: 0")
+        timeout_date = (datetime.datetime.utcnow() + datetime.timedelta(days=27)).isoformat() + "Z"
+        count = 0
+        success_count = 0
+        fail_count = 0
+        futures = []
+        for m in members:
+            f = self.executor.submit(self._req_mute, m["user"]["id"], timeout_date)
+            futures.append((f, m["user"]["username"]))
+        for f, username in futures:
+            if self.stop_flag:
+                break
+            success = f.result()
+            count += 1
+            if success:
+                success_count += 1
+            else:
+                fail_count += 1
+            self.set_status(f"Processing ({ count }/{ total }) - S: { success_count } | F: { fail_count }")
+        if not self.stop_flag:
+            self.set_status("", self.c_text)
+
+
+
+    def stop_current_process(self):
+        self.stop_flag = True
+        self.set_status("", self.c_text)
+
+if __name__ == "__main__":
+    app = StarCrowRaidTools()
+    app.mainloop()
