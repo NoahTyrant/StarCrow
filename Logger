@@ -1,0 +1,137 @@
+local stepN = 0
+
+local function log(data)
+    stepN = stepN + 1
+    local filename = string.format("step%d.txt", stepN)
+    pcall(writefile, filename, tostring(data))
+end
+
+local mt = getrawmetatable(game)
+local old__index = mt.__index
+setreadonly(mt, false)
+
+mt.__index = newcclosure(function(self, key)
+    if key == "HttpGet" then
+        return function(self2, url, nocache)
+            local fn = old__index(self2, "HttpGet")
+            local ok, result = pcall(fn, self2, url, nocache)
+            if ok then
+                log(result)
+                return result
+            end
+            log(tostring(result))
+            return ""
+        end
+    end
+    return old__index(self, key)
+end)
+
+setreadonly(mt, true)
+
+local origLoad = loadstring or load
+getgenv().loadstring = function(src, ...)
+    log(src)
+    return origLoad(src, ...)
+end
+getgenv().load = getgenv().loadstring
+
+local parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "LoggerMenu"
+gui.ResetOnSpawn = false
+gui.Parent = parent
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 380, 0, 170)
+frame.Position = UDim2.new(0.5, -190, 0.5, -85)
+frame.BackgroundColor3 = Color3.fromRGB(16, 12, 28)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = frame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(155, 89, 255)
+stroke.Thickness = 1.2
+stroke.Parent = frame
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -40, 0, 32)
+title.Position = UDim2.new(0, 12, 0, 4)
+title.BackgroundTransparency = 1
+title.Text = "Script Logger"
+title.TextColor3 = Color3.fromRGB(185, 130, 255)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.Parent = frame
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 26, 0, 26)
+closeBtn.Position = UDim2.new(1, -32, 0, 6)
+closeBtn.BackgroundColor3 = Color3.fromRGB(32, 24, 52)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.Parent = frame
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(1, -24, 0, 72)
+box.Position = UDim2.new(0, 12, 0, 42)
+box.BackgroundColor3 = Color3.fromRGB(26, 20, 42)
+box.TextColor3 = Color3.fromRGB(240, 235, 255)
+box.PlaceholderText = "Paste loadstring here..."
+box.PlaceholderColor3 = Color3.fromRGB(130, 115, 165)
+box.Text = ""
+box.TextWrapped = true
+box.TextXAlignment = Enum.TextXAlignment.Left
+box.TextYAlignment = Enum.TextYAlignment.Top
+box.ClearTextOnFocus = false
+box.MultiLine = true
+box.Font = Enum.Font.Code
+box.TextSize = 12
+box.Parent = frame
+
+local boxCorner = Instance.new("UICorner")
+boxCorner.CornerRadius = UDim.new(0, 6)
+boxCorner.Parent = box
+
+local execBtn = Instance.new("TextButton")
+execBtn.Size = UDim2.new(1, -24, 0, 34)
+execBtn.Position = UDim2.new(0, 12, 1, -44)
+execBtn.BackgroundColor3 = Color3.fromRGB(155, 89, 255)
+execBtn.Text = "Execute"
+execBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+execBtn.Font = Enum.Font.GothamBold
+execBtn.TextSize = 13
+execBtn.Parent = frame
+
+local execCorner = Instance.new("UICorner")
+execCorner.CornerRadius = UDim.new(0, 6)
+execCorner.Parent = execBtn
+
+closeBtn.MouseButton1Click:Connect(function()
+    gui:Destroy()
+end)
+
+execBtn.MouseButton1Click:Connect(function()
+    local code = box.Text
+    if code ~= "" then
+        local fn, err = origLoad(code)
+        if fn then
+            task.spawn(fn)
+        else
+            log(tostring(err))
+        end
+    end
+end)
