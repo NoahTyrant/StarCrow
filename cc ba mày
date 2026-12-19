@@ -23,7 +23,7 @@ local Config = {
 	FastAttack = false,
 	FastAttackDelay = 0.1,
 	AutoEquip = true,
-	SelectedTool = "",
+	SelectedTool = "Melee",
 	AutoFarm = false,
 	AutoFarmMob = false,
 	SelectedMobs = {},
@@ -41,6 +41,8 @@ local Config = {
 	WalkSpeed = 16,
 	Noclip = false,
 	InfJump = false,
+	InfSoru = false,
+	WalkOnWater = false,
 	Fly = false,
 	FlySpeed = 2,
 	SelectedPlayer = "",
@@ -95,43 +97,6 @@ local function getChar()
 	return nil
 end
 
-local function getInventoryTools()
-	local tools, seen = {}, {}
-	local containers = { LocalPlayer.Character, LocalPlayer:FindFirstChildOfClass("Backpack") }
-	for _, container in pairs(containers) do
-		if container then
-			for _, item in ipairs(container:GetChildren()) do
-				if item:IsA("Tool") and not seen[item.Name] then
-					seen[item.Name] = true
-					table.insert(tools, item.Name)
-				end
-			end
-		end
-	end
-	table.sort(tools)
-	return tools
-end
-
-local function equipSelected(char, hum)
-	local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-	if not Config.SelectedTool or Config.SelectedTool == "" then
-		if not char:FindFirstChildOfClass("Tool") and bp then
-			local firstTool = bp:FindFirstChildOfClass("Tool")
-			if firstTool then
-				hum:EquipTool(firstTool)
-			end
-		end
-		return
-	end
-	if char:FindFirstChild(Config.SelectedTool) then
-		return
-	end
-	local tool = bp and bp:FindFirstChild(Config.SelectedTool)
-	if tool then
-		hum:EquipTool(tool)
-	end
-end
-
 local SwordsData = {}
 pcall(function()
 	local mod = ReplicatedStorage:FindFirstChild("Modules")
@@ -160,6 +125,87 @@ local function isSwordTool(tool)
 		or lower:find("mace", 1, true)
 		or lower:find("pipe", 1, true)
 		or lower:find("sword", 1, true)
+		or lower:find("trident", 1, true)
+		or lower:find("pole", 1, true)
+end
+
+local function getToolCategory(tool)
+	if not tool or not tool:IsA("Tool") then
+		return ""
+	end
+	local tip = tostring(tool.ToolTip or ""):lower()
+	local attr = tostring(tool:GetAttribute("Category") or tool:GetAttribute("Type") or ""):lower()
+	local combined = tip .. " " .. attr
+	if combined:find("melee", 1, true) then
+		return "Melee"
+	elseif combined:find("sword", 1, true) then
+		return "Sword"
+	elseif combined:find("fruit", 1, true) then
+		return "Fruit"
+	elseif combined:find("gun", 1, true) then
+		return "Gun"
+	end
+
+	local name = tool.Name
+	local lower = name:lower()
+	if isSwordTool(tool) then
+		return "Sword"
+	end
+	if lower:find("slingshot", 1, true)
+		or lower:find("musket", 1, true)
+		or lower:find("flintlock", 1, true)
+		or lower:find("cannon", 1, true)
+		or lower:find("bazooka", 1, true)
+		or lower:find("kabucha", 1, true)
+		or lower:find("guitar", 1, true)
+		or lower:find("gun", 1, true)
+	then
+		return "Gun"
+	end
+	if lower:find("combat", 1, true)
+		or lower:find("black leg", 1, true)
+		or lower:find("dark step", 1, true)
+		or lower:find("electric", 1, true)
+		or lower:find("kung fu", 1, true)
+		or lower:find("karate", 1, true)
+		or lower:find("dragon breath", 1, true)
+		or lower:find("dragon talon", 1, true)
+		or lower:find("superhuman", 1, true)
+		or lower:find("death step", 1, true)
+		or lower:find("godhuman", 1, true)
+		or lower:find("sanguine", 1, true)
+	then
+		return "Melee"
+	end
+	if name:find("-", 1, true) or lower:find("fruit", 1, true) then
+		return "Fruit"
+	end
+	return "Melee"
+end
+
+local function matchesSelectedCategory(tool, category)
+	if not category or category == "" then
+		return true
+	end
+	return getToolCategory(tool) == category
+end
+
+local function equipSelected(char, hum)
+	local cat = Config.SelectedTool
+	local current = char:FindFirstChildOfClass("Tool")
+	if current and matchesSelectedCategory(current, cat) then
+		return
+	end
+	local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+	if not bp then
+		return
+	end
+	for _, item in ipairs(bp:GetChildren()) do
+		if item:IsA("Tool") and matchesSelectedCategory(item, cat) then
+			hum:EquipTool(item)
+			return
+		end
+	end
 end
 
 local function doFastAttack(tool)
@@ -229,7 +275,7 @@ RunService.Heartbeat:Connect(function()
 		if not tool then
 			return
 		end
-		if (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) and Config.SelectedTool ~= "" and tool.Name ~= Config.SelectedTool then
+		if (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) and Config.SelectedTool ~= "" and not matchesSelectedCategory(tool, Config.SelectedTool) then
 			return
 		end
 		local now = os.clock()
@@ -1378,6 +1424,127 @@ RunService.Heartbeat:Connect(function()
 	teleportToPlayer(Config.SelectedPlayer)
 end)
 
+local soruEffect = nil
+task.spawn(function()
+	pcall(function()
+		local effMod = ReplicatedStorage:FindFirstChild("Effect") or ReplicatedStorage:WaitForChild("Effect", 10)
+		if effMod then
+			soruEffect = require(effMod).new("Shared.Soru")
+		end
+	end)
+end)
+
+UserInputService.InputBegan:Connect(function(input)
+	if Fluent.Unloaded or UserInputService:GetFocusedTextBox() then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.R and Config.InfSoru then
+		local char, _, hrp = getChar()
+		local cam = workspace.CurrentCamera
+		if char and hrp and cam then
+			local oldCF = hrp.CFrame
+			local mouse = LocalPlayer:GetMouse()
+			local hitPos = mouse and mouse.Hit and mouse.Hit.Position
+			local targetPos
+			if hitPos and (hitPos - hrp.Position).Magnitude <= 200 then
+				targetPos = hitPos + Vector3.new(0, hrp.Size.Y * 1.5, 0)
+			else
+				targetPos = hrp.Position + cam.CFrame.LookVector * 65
+			end
+			local newCF = oldCF - oldCF.Position + targetPos
+			pcall(function()
+				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+				local commE = remotes and remotes:FindFirstChild("CommE")
+				if commE then
+					commE:FireServer("Soru", oldCF, newCF)
+				end
+			end)
+			if soruEffect then
+				pcall(function()
+					soruEffect:replicate({ CFrame = oldCF })
+				end)
+			end
+			hrp.CFrame = newCF
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			if soruEffect then
+				pcall(function()
+					soruEffect:replicate({ CFrame = newCF })
+				end)
+			end
+		end
+	end
+end)
+
+local function applyAntiFall()
+	local _, hum, hrp = getChar()
+	if hum then
+		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+		local st = hum:GetState()
+		if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll then
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
+	end
+	if hrp then
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.5)
+	if not Fluent.Unloaded then
+		applyAntiFall()
+	end
+end)
+
+RunService.Stepped:Connect(function()
+	if Fluent.Unloaded or Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss or Config.Fly then
+		return
+	end
+	applyAntiFall()
+end)
+
+local waterFloor = nil
+
+local function setWalkOnWater(enabled)
+	local water = workspace:FindFirstChild("Water")
+	if water and water:IsA("BasePart") then
+		water.CanCollide = enabled
+	end
+	if not enabled and waterFloor then
+		waterFloor:Destroy()
+		waterFloor = nil
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	if Fluent.Unloaded or not Config.WalkOnWater then
+		return
+	end
+	local water = workspace:FindFirstChild("Water")
+	if water and water:IsA("BasePart") and not water.CanCollide then
+		water.CanCollide = true
+	end
+	local _, _, hrp = getChar()
+	if not hrp then
+		return
+	end
+	if not waterFloor or not waterFloor.Parent then
+		waterFloor = Instance.new("Part")
+		waterFloor.Name = "StarCrowWaterFloor"
+		waterFloor.Anchored = true
+		waterFloor.CanCollide = true
+		waterFloor.Transparency = 1
+		waterFloor.Size = Vector3.new(60, 2, 60)
+		waterFloor.Parent = workspace
+	end
+	waterFloor.CFrame = CFrame.new(hrp.Position.X, -1.5, hrp.Position.Z)
+	if hrp.Position.Y < -2.5 and not (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss or Config.Fly) then
+		hrp.CFrame = CFrame.new(hrp.Position.X, 2, hrp.Position.Z)
+		hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z)
+	end
+end)
+
 RunService.Heartbeat:Connect(function()
 	if Fluent.Unloaded or Config.AutoFarm or Config.Fly or not Config.WalkSpeedEnabled then
 		return
@@ -1925,6 +2092,25 @@ Tabs.Player:AddSlider("FlySpeedSlider", {
 	end,
 })
 
+Tabs.Player:AddToggle("InfSoruToggle", {
+	Title = "Inf Soru",
+	Default = Config.InfSoru,
+	Callback = function(Value)
+		Config.InfSoru = Value
+		SaveConfig()
+	end,
+})
+
+Tabs.Player:AddToggle("WalkOnWaterToggle", {
+	Title = "Walk On Water",
+	Default = Config.WalkOnWater,
+	Callback = function(Value)
+		Config.WalkOnWater = Value
+		setWalkOnWater(Value)
+		SaveConfig()
+	end,
+})
+
 Tabs.ESP:AddSection("ESP")
 
 Tabs.ESP:AddToggle("ESPPlayersToggle", {
@@ -2284,36 +2470,20 @@ Tabs.Settings:AddDropdown("FastAttackDelayDropdown", {
 	end,
 })
 
-local ToolDropdown = Tabs.Settings:AddDropdown("SelectToolDropdown", {
+local weaponCategories = { "Melee", "Sword", "Fruit", "Gun" }
+if not table.find(weaponCategories, Config.SelectedTool) then
+	Config.SelectedTool = "Melee"
+end
+
+Tabs.Settings:AddDropdown("SelectToolDropdown", {
 	Title = "Select Weapon",
-	Values = getInventoryTools(),
+	Values = weaponCategories,
 	Default = Config.SelectedTool,
 	Callback = function(Value)
-		Config.SelectedTool = Value or ""
+		Config.SelectedTool = Value or "Melee"
 		SaveConfig()
-		local char, hum = getChar()
-		if char and hum then
-			equipSelected(char, hum)
-		end
 	end,
 })
-
-do
-	local lastToolsKey = table.concat(getInventoryTools(), "\0")
-	task.spawn(function()
-		while not Fluent.Unloaded do
-			task.wait(1)
-			local tools = getInventoryTools()
-			local key = table.concat(tools, "\0")
-			if key ~= lastToolsKey then
-				lastToolsKey = key
-				pcall(function()
-					ToolDropdown:SetValues(tools)
-				end)
-			end
-		end
-	end)
-end
 
 Tabs.Settings:AddSection("Menu")
 
