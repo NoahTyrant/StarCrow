@@ -25,6 +25,8 @@ local Config = {
 	AutoEquip = true,
 	SelectedTool = "",
 	AutoFarm = false,
+	AutoFarmMob = false,
+	SelectedMob = "",
 	AutoFarmBoss = false,
 	SelectedBoss = "All",
 	FarmDistance = 8,
@@ -129,22 +131,47 @@ local function equipSelected(char, hum)
 	end
 end
 
+local SwordsData = {}
+pcall(function()
+	local mod = ReplicatedStorage:FindFirstChild("Modules")
+	if mod and mod:FindFirstChild("SwordData") then
+		local d = require(mod.SwordData)
+		if type(d) == "table" and type(d.Swords) == "table" then
+			SwordsData = d.Swords
+		end
+	end
+end)
+
+local function isSwordTool(tool)
+	if not tool then
+		return false
+	end
+	if SwordsData[tool.Name] then
+		return true
+	end
+	local lower = tool.Name:lower()
+	return lower:find("sabre", 1, true)
+		or lower:find("saber", 1, true)
+		or lower:find("katana", 1, true)
+		or lower:find("cutlass", 1, true)
+		or lower:find("blade", 1, true)
+		or lower:find("bisento", 1, true)
+		or lower:find("mace", 1, true)
+		or lower:find("pipe", 1, true)
+		or lower:find("sword", 1, true)
+end
+
 local function doFastAttack(tool)
 	local char, hum = getChar()
 	if not char or not tool or not tool:IsA("Tool") or tool.Parent ~= char or not tool.Enabled then
 		return
 	end
 
-	local remoteEvent = tool:FindFirstChild("RemoteEvent")
-	if remoteEvent and remoteEvent:IsA("RemoteEvent") then
-		remoteEvent:FireServer("CM1", combo)
-		combo = (combo % 4) + 1
-		return
-	end
-
 	local m1Remote = tool:FindFirstChild("M1Remote")
 	if m1Remote and m1Remote:IsA("RemoteEvent") then
-		m1Remote:FireServer(1)
+		pcall(function()
+			m1Remote:FireServer(1)
+		end)
 		hum:UnequipTools()
 		local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
 		if LocalPlayer.Character == char and hum.Health > 0 and tool.Parent == bp then
@@ -153,9 +180,27 @@ local function doFastAttack(tool)
 		return
 	end
 
+	local remoteEvent = tool:FindFirstChild("RemoteEvent")
+	if remoteEvent and remoteEvent:IsA("RemoteEvent") then
+		local mode = isSwordTool(tool) and "SM1" or "CM1"
+		local ok = pcall(function()
+			remoteEvent:FireServer(mode, combo)
+		end)
+		if not ok then
+			local fallback = (mode == "SM1") and "CM1" or "SM1"
+			pcall(function()
+				remoteEvent:FireServer(fallback, combo)
+			end)
+		end
+		combo = (combo % 4) + 1
+		return
+	end
+
 	local remote = tool:FindFirstChild("Remote")
 	if remote and remote:IsA("RemoteEvent") then
-		remote:FireServer(combo)
+		pcall(function()
+			remote:FireServer(combo)
+		end)
 		combo = (combo % 4) + 1
 		return
 	end
@@ -176,14 +221,14 @@ RunService.Heartbeat:Connect(function()
 		if not char then
 			return
 		end
-		if (Config.AutoFarm or Config.AutoFarmBoss) and Config.AutoEquip then
+		if (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) and Config.AutoEquip then
 			equipSelected(char, hum)
 		end
 		local tool = char:FindFirstChildOfClass("Tool")
 		if not tool then
 			return
 		end
-		if (Config.AutoFarm or Config.AutoFarmBoss) and Config.SelectedTool ~= "" and tool.Name ~= Config.SelectedTool then
+		if (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) and Config.SelectedTool ~= "" and tool.Name ~= Config.SelectedTool then
 			return
 		end
 		local now = os.clock()
@@ -199,13 +244,7 @@ local lastQuestTick = 0
 local QuestOrder = {
 	"BanditQuest1", "MarineQuest", "JungleQuest", "BuggyQuest1", "DesertQuest", "SnowQuest",
 	"MarineQuest2", "SkyQuest", "ImpelQuest", "ColosseumQuest", "MagmaQuest", "FishmanQuest",
-	"SkyExp1Quest", "SkyExp2Quest", "FountainQuest", "Area1Quest", "Area2Quest", "MarineQuest3",
-	"ZombieQuest", "SnowMountainQuest", "IceSideQuest", "FireSideQuest", "ShipQuest1", "ShipQuest2",
-	"FrostQuest", "ForgottenQuest", "PiratePortQuest", "DragonCrewQuest", "VenomCrewQuest",
-	"MarineTreeIsland", "DeepForestIsland3", "DeepForestIsland", "DeepForestIsland2",
-	"HauntedQuest1", "HauntedQuest2", "NutsIslandQuest", "IceCreamIslandQuest", "CakeQuest1",
-	"CakeQuest2", "ChocQuest1", "ChocQuest2", "CandyQuest1", "TikiQuest1", "TikiQuest2",
-	"TikiQuest3", "SubmergedQuest1", "SubmergedQuest2", "SubmergedQuest3",
+	"SkyExp1Quest", "SkyExp2Quest", "FountainQuest",
 }
 
 local QuestLevels = {
@@ -213,18 +252,7 @@ local QuestLevels = {
 	DesertQuest = { 60, 75 }, SnowQuest = { 90, 100, 105 }, MarineQuest2 = { 120, 130 }, SkyQuest = { 150, 175 },
 	ImpelQuest = { 200, 225, 250 }, ColosseumQuest = { 250, 275 }, MagmaQuest = { 300, 325, 350 },
 	FishmanQuest = { 375, 400, 425 }, SkyExp1Quest = { 450, 475, 500 }, SkyExp2Quest = { 525, 550, 575 },
-	FountainQuest = { 625, 650, 675 }, Area1Quest = { 700, 725, 750 }, Area2Quest = { 775, 800, 850 },
-	MarineQuest3 = { 875, 900, 925 }, ZombieQuest = { 950, 975 }, SnowMountainQuest = { 1000, 1050 },
-	IceSideQuest = { 1100, 1125, 1150 }, FireSideQuest = { 1175, 1200 }, ShipQuest1 = { 1250, 1275 },
-	ShipQuest2 = { 1300, 1325 }, FrostQuest = { 1350, 1375, 1400 }, ForgottenQuest = { 1425, 1450, 1475 },
-	PiratePortQuest = { 1500, 1525, 1550 }, DragonCrewQuest = { 1575, 1600 }, VenomCrewQuest = { 1625, 1650, 1675 },
-	MarineTreeIsland = { 1700, 1725, 1750 }, DeepForestIsland3 = { 1775, 1800 },
-	DeepForestIsland = { 1825, 1850, 1875 }, DeepForestIsland2 = { 1900, 1925, 1950 },
-	HauntedQuest1 = { 1975, 2000 }, HauntedQuest2 = { 2025, 2050 }, NutsIslandQuest = { 2075, 2100 },
-	IceCreamIslandQuest = { 2125, 2150, 2175 }, CakeQuest1 = { 2200, 2225 }, CakeQuest2 = { 2250, 2275 },
-	ChocQuest1 = { 2300, 2325 }, ChocQuest2 = { 2350, 2375 }, CandyQuest1 = { 2400, 2425 },
-	TikiQuest1 = { 2450, 2475 }, TikiQuest2 = { 2500, 2525 }, TikiQuest3 = { 2550, 2575 },
-	SubmergedQuest1 = { 2600, 2625 }, SubmergedQuest2 = { 2650, 2675 }, SubmergedQuest3 = { 2675, 2700 },
+	FountainQuest = { 625, 650, 675 },
 }
 
 local QuestList = {}
@@ -331,15 +359,71 @@ local function getSpawnPos(mobName)
 	return nil
 end
 
+local function getMobList()
+	local mobs, seen = {}, {}
+	local ordered = {}
+	for _, q in ipairs(QuestList) do
+		if not q.Boss and q.Mob and q.LevelReq <= 650 then
+			table.insert(ordered, q)
+		end
+	end
+	table.sort(ordered, function(a, b)
+		if a.LevelReq ~= b.LevelReq then
+			return a.LevelReq < b.LevelReq
+		end
+		return a.Order < b.Order
+	end)
+	for _, q in ipairs(ordered) do
+		if not seen[q.Mob] then
+			seen[q.Mob] = true
+			table.insert(mobs, q.Mob)
+		end
+	end
+	return mobs
+end
+
 local function getBossList()
-	local bosses, seen = { "All" }, { All = true }
+	local entries, seen = {}, {}
 	for _, q in ipairs(QuestList) do
 		if q.Boss and q.Mob and not seen[q.Mob] then
 			seen[q.Mob] = true
-			table.insert(bosses, q.Mob)
+			table.insert(entries, { name = q.Mob, lv = q.LevelReq })
 		end
 	end
+	local wo = workspace:FindFirstChild("_WorldOrigin")
+	local spawns = wo and wo:FindFirstChild("EnemySpawns")
+	if spawns then
+		for _, sp in ipairs(spawns:GetChildren()) do
+			if sp.Name:find("%[Boss%]") then
+				local base = sp.Name:match("^(.-) %[")
+				if base and not seen[base] then
+					seen[base] = true
+					local lvNum = tonumber(sp.Name:match("%[Lv%.%s*(%d+)%]")) or 9999
+					table.insert(entries, { name = base, lv = lvNum })
+				end
+			end
+		end
+	end
+	table.sort(entries, function(a, b)
+		if a.lv ~= b.lv then
+			return a.lv < b.lv
+		end
+		return a.name < b.name
+	end)
+	local bosses = { "All" }
+	for _, e in ipairs(entries) do
+		table.insert(bosses, e.name)
+	end
 	return bosses
+end
+
+local function getQuestByMob(mobName)
+	for _, q in ipairs(QuestList) do
+		if q.Mob == mobName then
+			return q
+		end
+	end
+	return nil
 end
 
 local function isBossEntry(mobName)
@@ -470,7 +554,7 @@ local function tryStartQuest(quest)
 end
 
 RunService.Stepped:Connect(function()
-	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmBoss) then
+	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) then
 		return
 	end
 	local char = LocalPlayer.Character
@@ -509,8 +593,32 @@ local function setClickBlocked(state)
 	end
 end
 
+local function resetFarmState()
+	setClickBlocked(false)
+	farmTargetCF = nil
+	currentFarmMob = nil
+	currentFarmHum = nil
+	local _, hum, hrp = getChar()
+	if hrp then
+		if hrp.Anchored then
+			hrp.Anchored = false
+		end
+		local bv = hrp:FindFirstChild("StarCrowAntiFall")
+		if bv then
+			bv:Destroy()
+		end
+		hrp.CFrame = CFrame.new(hrp.Position)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end
+	if hum and hum.PlatformStand then
+		hum.PlatformStand = false
+		hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+	end
+end
+
 RunService.Heartbeat:Connect(function()
-	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmBoss) then
+	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) then
 		return
 	end
 	local _, _, hrp = getChar()
@@ -578,6 +686,56 @@ task.spawn(function()
 					currentFarmMob = nil
 					currentFarmHum = nil
 					local spawnPos = (Config.SelectedBoss ~= "" and Config.SelectedBoss ~= "All") and getSpawnPos(Config.SelectedBoss) or nil
+					if spawnPos then
+						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
+						farmTargetCF = waitCF
+						hrp.CFrame = waitCF
+					else
+						farmTargetCF = nil
+					end
+				end
+			end)
+		elseif Config.AutoFarmMob then
+			Config.FastAttack = true
+			setClickBlocked(true)
+			pcall(function()
+				local char, hum, hrp = getChar()
+				if not char then
+					farmTargetCF = nil
+					currentFarmMob = nil
+					currentFarmHum = nil
+					return
+				end
+				hum.PlatformStand = true
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+
+				local mobName = Config.SelectedMob
+				if mobName ~= "" then
+					local q = getQuestByMob(mobName)
+					if q and q.LevelReq <= getPlayerLevel() then
+						tryStartQuest(q)
+					end
+				end
+				local mob = (mobName ~= "") and findNearestMob(hrp, mobName) or nil
+				if mob then
+					local mHum = mob:FindFirstChildOfClass("Humanoid")
+					local mHrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
+					if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
+						currentFarmMob = mob
+						currentFarmHum = mHum
+						local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
+						farmTargetCF = targetCF
+						hrp.CFrame = targetCF
+					else
+						farmTargetCF = nil
+						currentFarmMob = nil
+						currentFarmHum = nil
+					end
+				else
+					currentFarmMob = nil
+					currentFarmHum = nil
+					local spawnPos = (mobName ~= "") and getSpawnPos(mobName) or nil
 					if spawnPos then
 						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
 						farmTargetCF = waitCF
@@ -1149,7 +1307,7 @@ local function startFly()
 	end)
 
 	flyConnection = RunService.RenderStepped:Connect(function()
-		if Fluent.Unloaded or not Config.Fly or Config.AutoFarm or Config.AutoFarmBoss then
+		if Fluent.Unloaded or not Config.Fly or Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss then
 			return
 		end
 		local cam = workspace.CurrentCamera
@@ -1538,7 +1696,7 @@ local Tabs = {
 	Settings = Window:AddTab({ Title = "Settings", Icon = "settings" }),
 }
 
-Tabs.Main:AddSection("Farm")
+Tabs.Main:AddSection("Farm Level")
 
 local FastAttackToggle = Tabs.Main:AddToggle("FastAttackToggle", {
 	Title = "Fast Attack",
@@ -1550,7 +1708,7 @@ local FastAttackToggle = Tabs.Main:AddToggle("FastAttackToggle", {
 })
 
 Tabs.Main:AddToggle("AutoFarmToggle", {
-	Title = "Auto Farm",
+	Title = "Auto Farm Level",
 	Default = Config.AutoFarm,
 	Callback = function(Value)
 		Config.AutoFarm = Value
@@ -1558,41 +1716,47 @@ Tabs.Main:AddToggle("AutoFarmToggle", {
 			if not Config.FastAttack then
 				FastAttackToggle:SetValue(true)
 			end
-		else
-			setClickBlocked(false)
-			farmTargetCF = nil
-			currentFarmMob = nil
-			currentFarmHum = nil
-			local _, hum, hrp = getChar()
-			if hrp then
-				local bv = hrp:FindFirstChild("StarCrowAntiFall")
-				if bv then
-					bv:Destroy()
-				end
-				hrp.CFrame = CFrame.new(hrp.Position)
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
-			end
-			if hum then
-				hum.PlatformStand = false
-				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
+		elseif not (Config.AutoFarmMob or Config.AutoFarmBoss) then
+			resetFarmState()
 		end
 		SaveConfig()
 	end,
 })
 
-Tabs.Main:AddSlider("FarmDistanceSlider", {
-	Title = "Farm Distance",
-	Default = math.clamp(Config.FarmDistance, 3, 10),
-	Min = 3,
-	Max = 10,
-	Rounding = 0,
+Tabs.Main:AddSection("Farm Mob")
+
+local mobList = getMobList()
+if Config.SelectedMob == "" and mobList[1] then
+	Config.SelectedMob = mobList[1]
+end
+
+Tabs.Main:AddDropdown("SelectMobDropdown", {
+	Title = "Select Mob",
+	Values = mobList,
+	Default = Config.SelectedMob,
 	Callback = function(Value)
-		Config.FarmDistance = Value
+		Config.SelectedMob = Value or ""
 		SaveConfig()
 	end,
 })
+
+Tabs.Main:AddToggle("AutoFarmMobToggle", {
+	Title = "Auto Farm Mob",
+	Default = Config.AutoFarmMob,
+	Callback = function(Value)
+		Config.AutoFarmMob = Value
+		if Value then
+			if not Config.FastAttack then
+				FastAttackToggle:SetValue(true)
+			end
+		elseif not (Config.AutoFarm or Config.AutoFarmBoss) then
+			resetFarmState()
+		end
+		SaveConfig()
+	end,
+})
+
+Tabs.Main:AddSection("Farm Boss")
 
 Tabs.Main:AddDropdown("SelectBossDropdown", {
 	Title = "Select Boss",
@@ -1613,25 +1777,8 @@ Tabs.Main:AddToggle("AutoFarmBossToggle", {
 			if not Config.FastAttack then
 				FastAttackToggle:SetValue(true)
 			end
-		elseif not Config.AutoFarm then
-			setClickBlocked(false)
-			farmTargetCF = nil
-			currentFarmMob = nil
-			currentFarmHum = nil
-			local _, hum, hrp = getChar()
-			if hrp then
-				local bv = hrp:FindFirstChild("StarCrowAntiFall")
-				if bv then
-					bv:Destroy()
-				end
-				hrp.CFrame = CFrame.new(hrp.Position)
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
-			end
-			if hum then
-				hum.PlatformStand = false
-				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
+		elseif not (Config.AutoFarm or Config.AutoFarmMob) then
+			resetFarmState()
 		end
 		SaveConfig()
 	end,
@@ -1694,43 +1841,6 @@ Tabs.Main:AddToggle("AutoStatsToggle", {
 	Callback = function(Value)
 		Config.AutoStats = Value
 		SaveConfig()
-	end,
-})
-
-Tabs.Main:AddSection("Combat")
-
-if Config.FastAttackDelay < 0.05 then
-	Config.FastAttackDelay = 0.05
-end
-
-Tabs.Main:AddDropdown("FastAttackDelayDropdown", {
-	Title = "Attack Delay",
-	Values = { "0.05", "0.1", "0.15", "0.2" },
-	Default = tostring(Config.FastAttackDelay),
-	Callback = function(Value)
-		Config.FastAttackDelay = tonumber(Value) or 0.1
-		SaveConfig()
-	end,
-})
-
-local ToolDropdown = Tabs.Main:AddDropdown("SelectToolDropdown", {
-	Title = "Select Weapon",
-	Values = getInventoryTools(),
-	Default = Config.SelectedTool,
-	Callback = function(Value)
-		Config.SelectedTool = Value or ""
-		SaveConfig()
-		local char, hum = getChar()
-		if char and hum then
-			equipSelected(char, hum)
-		end
-	end,
-})
-
-Tabs.Main:AddButton({
-	Title = "Refresh Weapons",
-	Callback = function()
-		ToolDropdown:SetValues(getInventoryTools())
 	end,
 })
 
@@ -2041,6 +2151,67 @@ do
 		end
 	end
 end
+
+Tabs.Settings:AddSection("Setting Farm")
+
+Tabs.Settings:AddSlider("FarmDistanceSlider", {
+	Title = "Farm Distance",
+	Default = math.clamp(Config.FarmDistance, 3, 10),
+	Min = 3,
+	Max = 10,
+	Rounding = 0,
+	Callback = function(Value)
+		Config.FarmDistance = Value
+		SaveConfig()
+	end,
+})
+
+if Config.FastAttackDelay < 0.05 then
+	Config.FastAttackDelay = 0.05
+end
+
+Tabs.Settings:AddDropdown("FastAttackDelayDropdown", {
+	Title = "Attack Delay",
+	Values = { "0.05", "0.1", "0.15", "0.2" },
+	Default = tostring(Config.FastAttackDelay),
+	Callback = function(Value)
+		Config.FastAttackDelay = tonumber(Value) or 0.1
+		SaveConfig()
+	end,
+})
+
+local ToolDropdown = Tabs.Settings:AddDropdown("SelectToolDropdown", {
+	Title = "Select Weapon",
+	Values = getInventoryTools(),
+	Default = Config.SelectedTool,
+	Callback = function(Value)
+		Config.SelectedTool = Value or ""
+		SaveConfig()
+		local char, hum = getChar()
+		if char and hum then
+			equipSelected(char, hum)
+		end
+	end,
+})
+
+do
+	local lastToolsKey = table.concat(getInventoryTools(), "\0")
+	task.spawn(function()
+		while not Fluent.Unloaded do
+			task.wait(1)
+			local tools = getInventoryTools()
+			local key = table.concat(tools, "\0")
+			if key ~= lastToolsKey then
+				lastToolsKey = key
+				pcall(function()
+					ToolDropdown:SetValues(tools)
+				end)
+			end
+		end
+	end)
+end
+
+Tabs.Settings:AddSection("Menu")
 
 Tabs.Settings:AddKeybind("MenuKeybind", {
 	Title = "Menu Keybind",
