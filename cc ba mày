@@ -13,6 +13,10 @@ local ContextActionService = game:GetService("ContextActionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
 
@@ -24,14 +28,18 @@ local Config = {
 	FastAttackDelay = 0.1,
 	AutoEquip = true,
 	SelectedTool = "Melee",
+	SelectedTeam = "Pirates",
 	AutoFarm = false,
 	AutoFarmMob = false,
 	SelectedMobs = {},
 	AutoFarmBoss = false,
 	SelectedBoss = "All",
+	AutoFarmMastery = false,
+	MasterySkills = { "Z", "X", "C", "V" },
 	FarmDistance = 8,
 	AutoBuso = true,
 	AutoKen = false,
+	AutoFarmKen = false,
 	AutoKenPuzzle = false,
 	AutoStats = false,
 	SelectedStats = {},
@@ -196,22 +204,26 @@ local function matchesSelectedCategory(tool, category)
 	return getToolCategory(tool) == category
 end
 
-local function equipSelected(char, hum)
-	local cat = Config.SelectedTool
+local function equipCategory(char, hum, cat)
 	local current = char:FindFirstChildOfClass("Tool")
 	if current and matchesSelectedCategory(current, cat) then
-		return
+		return current
 	end
 	local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
 	if not bp then
-		return
+		return nil
 	end
 	for _, item in ipairs(bp:GetChildren()) do
 		if item:IsA("Tool") and matchesSelectedCategory(item, cat) then
 			hum:EquipTool(item)
-			return
+			return item
 		end
 	end
+	return nil
+end
+
+local function equipSelected(char, hum)
+	equipCategory(char, hum, Config.SelectedTool)
 end
 
 local function doFastAttack(tool)
@@ -265,8 +277,78 @@ local function getMobContainer()
 	return workspace:FindFirstChild("Enemies") or workspace:FindFirstChild("Mobs") or workspace
 end
 
+local farmTargetCF = nil
+local currentFarmMob = nil
+local currentFarmHum = nil
+
+local function shouldUseMasteryFruit()
+	if not Config.AutoFarmMastery then
+		return false
+	end
+	if not (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) then
+		return false
+	end
+	if not currentFarmMob or not currentFarmMob.Parent or not currentFarmHum then
+		return false
+	end
+	if currentFarmHum.Health <= 0 or currentFarmHum:GetState() == Enum.HumanoidStateType.Dead then
+		return false
+	end
+	local pct = (currentFarmHum.Health / math.max(currentFarmHum.MaxHealth, 1)) * 100
+	return pct <= 20
+end
+
+local function useFruitSkill(key)
+	local kc = Enum.KeyCode[key]
+	if VirtualInputManager and kc then
+		local ok = pcall(function()
+			VirtualInputManager:SendKeyEvent(true, kc, false, game)
+			task.wait(0.05)
+			VirtualInputManager:SendKeyEvent(false, kc, false, game)
+		end)
+		if ok then
+			return
+		end
+	end
+	pcall(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local skillState = remotes and remotes:FindFirstChild("SkillState")
+		if skillState then
+			skillState:FireServer("HoldStart", key, 0)
+		end
+	end)
+end
+
+task.spawn(function()
+	local skillIdx = 1
+	while not Fluent.Unloaded do
+		task.wait(0.2)
+		if shouldUseMasteryFruit() then
+			pcall(function()
+				local char, hum = getChar()
+				if not char then
+					return
+				end
+				equipCategory(char, hum, "Fruit")
+				local skills = type(Config.MasterySkills) == "table" and Config.MasterySkills or {}
+				if #skills > 0 then
+					if skillIdx > #skills then
+						skillIdx = 1
+					end
+					local key = skills[skillIdx]
+					skillIdx = (skillIdx % #skills) + 1
+					useFruitSkill(key)
+				end
+			end)
+		end
+	end
+end)
+
 RunService.Heartbeat:Connect(function()
 	if Fluent.Unloaded or not Config.FastAttack then
+		return
+	end
+	if shouldUseMasteryFruit() then
 		return
 	end
 	pcall(function()
@@ -621,9 +703,6 @@ RunService.Stepped:Connect(function()
 	end
 end)
 
-local farmTargetCF = nil
-local currentFarmMob = nil
-local currentFarmHum = nil
 local clickBlocked = false
 
 local function setClickBlocked(state)
@@ -714,10 +793,31 @@ local function farmEntity(hrp, targetObj)
 	return false
 end
 
+local lastTeamTick = 0
+
+local function ensureTeamChosen()
+	if LocalPlayer.Team ~= nil then
+		return
+	end
+	local now = os.clock()
+	if now - lastTeamTick < 2 then
+		return
+	end
+	lastTeamTick = now
+	pcall(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local teamChosen = remotes and remotes:FindFirstChild("TeamChosen")
+		if teamChosen then
+			teamChosen:FireServer(Config.SelectedTeam or "Pirates")
+		end
+	end)
+end
+
 task.spawn(function()
 	while not Fluent.Unloaded do
 		task.wait(0.1)
 		if Config.AutoFarmBoss or Config.AutoFarmMob or Config.AutoFarm then
+			ensureTeamChosen()
 			Config.FastAttack = true
 			setClickBlocked(true)
 			pcall(function()
@@ -893,17 +993,70 @@ end)
 
 task.spawn(function()
 	local lastKen = 0
+	local kenSeenChar = nil
+	local kenResetChar = nil
+	local spawnTick = os.clock()
+	LocalPlayer.CharacterAdded:Connect(function()
+		spawnTick = os.clock()
+		kenSeenChar = nil
+		kenResetChar = nil
+	end)
 	while not Fluent.Unloaded do
 		task.wait(0.25)
-		if Config.AutoKen then
+		if Config.AutoKen or Config.AutoFarmKen then
 			pcall(function()
 				local char = getChar()
-				if char and LocalPlayer:GetAttribute("KenActive") ~= true and not char:FindFirstChild("KenDisabled") then
+				if char and kenResetChar ~= char and LocalPlayer:GetAttribute("KenActive") ~= true and not char:FindFirstChild("KenDisabled") then
 					local now = os.clock()
 					if now >= lastKen then
 						lastKen = now + 2
 						ContextActionService:CallFunction("BoundActionKen", Enum.UserInputState.Begin, nil)
 					end
+				end
+			end)
+		end
+		if Config.AutoFarmKen and not (Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss) then
+			ensureTeamChosen()
+			pcall(function()
+				local char, hum, hrp = getChar()
+				if not char or not hum or not hrp or kenResetChar == char then
+					return
+				end
+				if os.clock() - spawnTick < 1.5 then
+					return
+				end
+				if LocalPlayer:GetAttribute("KenActive") == true then
+					kenSeenChar = char
+				end
+				local kenOut = char:FindFirstChild("KenDisabled") ~= nil
+					or (kenSeenChar == char and LocalPlayer:GetAttribute("KenActive") ~= true)
+				if kenOut then
+					kenResetChar = char
+					kenSeenChar = nil
+					hrp.CFrame = hrp.CFrame + Vector3.new(0, 150, 0)
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					task.wait(0.35)
+					hum.Health = 0
+					return
+				end
+				local container = getMobContainer()
+				local bestMob, bestDist = nil, math.huge
+				for _, obj in ipairs(container:GetChildren()) do
+					if obj:IsA("Model") then
+						local mHum = obj:FindFirstChildOfClass("Humanoid")
+						local mHrp = obj:FindFirstChild("HumanoidRootPart")
+						if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
+							local d = (mHrp.Position - hrp.Position).Magnitude
+							if d < bestDist then
+								bestDist = d
+								bestMob = mHrp
+							end
+						end
+					end
+				end
+				if bestMob then
+					hrp.CFrame = bestMob.CFrame * CFrame.new(0, 0, -4)
+					hrp.AssemblyLinearVelocity = Vector3.zero
 				end
 			end)
 		end
@@ -1481,35 +1634,6 @@ UserInputService.InputBegan:Connect(function(input)
 	end
 end)
 
-local function applyAntiFall()
-	local _, hum, hrp = getChar()
-	if hum then
-		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
-		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
-		local st = hum:GetState()
-		if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll then
-			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-		end
-	end
-	if hrp then
-		hrp.AssemblyAngularVelocity = Vector3.zero
-	end
-end
-
-LocalPlayer.CharacterAdded:Connect(function()
-	task.wait(0.5)
-	if not Fluent.Unloaded then
-		applyAntiFall()
-	end
-end)
-
-RunService.Stepped:Connect(function()
-	if Fluent.Unloaded or Config.AutoFarm or Config.AutoFarmMob or Config.AutoFarmBoss or Config.Fly then
-		return
-	end
-	applyAntiFall()
-end)
-
 local waterFloor = nil
 
 local function setWalkOnWater(enabled)
@@ -1968,6 +2092,46 @@ Tabs.Main:AddToggle("AutoFarmBossToggle", {
 	end,
 })
 
+Tabs.Main:AddSection("Farm Mastery")
+
+Tabs.Main:AddToggle("AutoFarmMasteryToggle", {
+	Title = "Auto Farm Mastery",
+	Default = Config.AutoFarmMastery,
+	Callback = function(Value)
+		Config.AutoFarmMastery = Value
+		SaveConfig()
+	end,
+})
+
+local allMasterySkills = { "Z", "X", "C", "V" }
+local defaultSkillSelection = {}
+if type(Config.MasterySkills) == "table" then
+	for _, k in ipairs(Config.MasterySkills) do
+		defaultSkillSelection[k] = true
+	end
+end
+
+local MasterySkillsDropdown = Tabs.Main:AddDropdown("SelectMasterySkillsDropdown", {
+	Title = "Select Skill",
+	Values = allMasterySkills,
+	Default = defaultSkillSelection,
+	Multi = true,
+})
+
+MasterySkillsDropdown:OnChanged(function(Value)
+	if type(Value) ~= "table" then
+		return
+	end
+	local selected = {}
+	for _, k in ipairs(allMasterySkills) do
+		if Value[k] then
+			table.insert(selected, k)
+		end
+	end
+	Config.MasterySkills = selected
+	SaveConfig()
+end)
+
 Tabs.Main:AddSection("Haki")
 
 Tabs.Main:AddToggle("AutoBusoToggle", {
@@ -1987,6 +2151,15 @@ Tabs.Main:AddToggle("AutoKenToggle", {
 	Default = Config.AutoKen,
 	Callback = function(Value)
 		Config.AutoKen = Value
+		SaveConfig()
+	end,
+})
+
+Tabs.Main:AddToggle("AutoFarmKenToggle", {
+	Title = "Auto Farm Ken Haki",
+	Default = Config.AutoFarmKen,
+	Callback = function(Value)
+		Config.AutoFarmKen = Value
 		SaveConfig()
 	end,
 })
@@ -2487,6 +2660,21 @@ Tabs.Settings:AddDropdown("SelectToolDropdown", {
 	Default = Config.SelectedTool,
 	Callback = function(Value)
 		Config.SelectedTool = Value or "Melee"
+		SaveConfig()
+	end,
+})
+
+local teamOptions = { "Pirates", "Marines" }
+if not table.find(teamOptions, Config.SelectedTeam) then
+	Config.SelectedTeam = "Pirates"
+end
+
+Tabs.Settings:AddDropdown("SelectTeamDropdown", {
+	Title = "Select Team",
+	Values = teamOptions,
+	Default = Config.SelectedTeam,
+	Callback = function(Value)
+		Config.SelectedTeam = Value or "Pirates"
 		SaveConfig()
 	end,
 })
