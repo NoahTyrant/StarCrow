@@ -25,6 +25,8 @@ local Config = {
 	AutoEquip = true,
 	SelectedTool = "",
 	AutoFarm = false,
+	AutoFarmBoss = false,
+	SelectedBoss = "All",
 	FarmDistance = 8,
 	AutoBuso = true,
 	AutoKen = false,
@@ -174,14 +176,14 @@ RunService.Heartbeat:Connect(function()
 		if not char then
 			return
 		end
-		if Config.AutoFarm and Config.AutoEquip then
+		if (Config.AutoFarm or Config.AutoFarmBoss) and Config.AutoEquip then
 			equipSelected(char, hum)
 		end
 		local tool = char:FindFirstChildOfClass("Tool")
 		if not tool then
 			return
 		end
-		if Config.AutoFarm and Config.SelectedTool ~= "" and tool.Name ~= Config.SelectedTool then
+		if (Config.AutoFarm or Config.AutoFarmBoss) and Config.SelectedTool ~= "" and tool.Name ~= Config.SelectedTool then
 			return
 		end
 		local now = os.clock()
@@ -329,6 +331,54 @@ local function getSpawnPos(mobName)
 	return nil
 end
 
+local function getBossList()
+	local bosses, seen = { "All" }, { All = true }
+	for _, q in ipairs(QuestList) do
+		if q.Boss and q.Mob and not seen[q.Mob] then
+			seen[q.Mob] = true
+			table.insert(bosses, q.Mob)
+		end
+	end
+	return bosses
+end
+
+local function isBossEntry(mobName)
+	for _, q in ipairs(QuestList) do
+		if q.Boss and q.Mob == mobName then
+			return q
+		end
+	end
+	return nil
+end
+
+local function findTargetBoss(hrp)
+	local container = getMobContainer()
+	local bestMob, bestDist = nil, math.huge
+	local wantName = Config.SelectedBoss
+	for _, obj in ipairs(container:GetChildren()) do
+		if obj:IsA("Model") then
+			local mHum = obj:FindFirstChildOfClass("Humanoid")
+			local mHrp = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head")
+			if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
+				local match = false
+				if wantName ~= "" and wantName ~= "All" then
+					match = (obj.Name == wantName)
+				else
+					match = (isBossEntry(obj.Name) ~= nil) or (obj:GetAttribute("IsBoss") == true)
+				end
+				if match then
+					local d = (mHrp.Position - hrp.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestMob = obj
+					end
+				end
+			end
+		end
+	end
+	return bestMob
+end
+
 local function getPlayerLevel()
 	local lvObj = LocalPlayer:FindFirstChild("Level")
 	if lvObj and lvObj:IsA("ValueBase") then
@@ -420,7 +470,7 @@ local function tryStartQuest(quest)
 end
 
 RunService.Stepped:Connect(function()
-	if Fluent.Unloaded or not Config.AutoFarm then
+	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmBoss) then
 		return
 	end
 	local char = LocalPlayer.Character
@@ -460,7 +510,7 @@ local function setClickBlocked(state)
 end
 
 RunService.Heartbeat:Connect(function()
-	if Fluent.Unloaded or not Config.AutoFarm then
+	if Fluent.Unloaded or not (Config.AutoFarm or Config.AutoFarmBoss) then
 		return
 	end
 	local _, _, hrp = getChar()
@@ -490,7 +540,54 @@ end)
 task.spawn(function()
 	while not Fluent.Unloaded do
 		task.wait(0.1)
-		if Config.AutoFarm then
+		if Config.AutoFarmBoss then
+			Config.FastAttack = true
+			setClickBlocked(true)
+			pcall(function()
+				local char, hum, hrp = getChar()
+				if not char then
+					farmTargetCF = nil
+					currentFarmMob = nil
+					currentFarmHum = nil
+					return
+				end
+				hum.PlatformStand = true
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+
+				local boss = findTargetBoss(hrp)
+				if boss then
+					local q = isBossEntry(boss.Name)
+					if q and q.LevelReq <= getPlayerLevel() then
+						tryStartQuest(q)
+					end
+					local mHum = boss:FindFirstChildOfClass("Humanoid")
+					local mHrp = boss:FindFirstChild("HumanoidRootPart") or boss:FindFirstChild("Head")
+					if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
+						currentFarmMob = boss
+						currentFarmHum = mHum
+						local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
+						farmTargetCF = targetCF
+						hrp.CFrame = targetCF
+					else
+						farmTargetCF = nil
+						currentFarmMob = nil
+						currentFarmHum = nil
+					end
+				else
+					currentFarmMob = nil
+					currentFarmHum = nil
+					local spawnPos = (Config.SelectedBoss ~= "" and Config.SelectedBoss ~= "All") and getSpawnPos(Config.SelectedBoss) or nil
+					if spawnPos then
+						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
+						farmTargetCF = waitCF
+						hrp.CFrame = waitCF
+					else
+						farmTargetCF = nil
+					end
+				end
+			end)
+		elseif Config.AutoFarm then
 			Config.FastAttack = true
 			setClickBlocked(true)
 			pcall(function()
@@ -1052,7 +1149,7 @@ local function startFly()
 	end)
 
 	flyConnection = RunService.RenderStepped:Connect(function()
-		if Fluent.Unloaded or not Config.Fly or Config.AutoFarm then
+		if Fluent.Unloaded or not Config.Fly or Config.AutoFarm or Config.AutoFarmBoss then
 			return
 		end
 		local cam = workspace.CurrentCamera
@@ -1493,6 +1590,49 @@ Tabs.Main:AddSlider("FarmDistanceSlider", {
 	Rounding = 0,
 	Callback = function(Value)
 		Config.FarmDistance = Value
+		SaveConfig()
+	end,
+})
+
+Tabs.Main:AddDropdown("SelectBossDropdown", {
+	Title = "Select Boss",
+	Values = getBossList(),
+	Default = Config.SelectedBoss,
+	Callback = function(Value)
+		Config.SelectedBoss = Value or "All"
+		SaveConfig()
+	end,
+})
+
+Tabs.Main:AddToggle("AutoFarmBossToggle", {
+	Title = "Auto Farm Boss",
+	Default = Config.AutoFarmBoss,
+	Callback = function(Value)
+		Config.AutoFarmBoss = Value
+		if Value then
+			if not Config.FastAttack then
+				FastAttackToggle:SetValue(true)
+			end
+		elseif not Config.AutoFarm then
+			setClickBlocked(false)
+			farmTargetCF = nil
+			currentFarmMob = nil
+			currentFarmHum = nil
+			local _, hum, hrp = getChar()
+			if hrp then
+				local bv = hrp:FindFirstChild("StarCrowAntiFall")
+				if bv then
+					bv:Destroy()
+				end
+				hrp.CFrame = CFrame.new(hrp.Position)
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+			if hum then
+				hum.PlatformStand = false
+				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
 		SaveConfig()
 	end,
 })
