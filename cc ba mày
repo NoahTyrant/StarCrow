@@ -136,7 +136,13 @@ local function getToolCategory(tool)
 	local tip = tostring(tool.ToolTip or ""):lower()
 	local attr = tostring(tool:GetAttribute("Category") or tool:GetAttribute("Type") or ""):lower()
 	local combined = tip .. " " .. attr
-	if combined:find("melee", 1, true) then
+	if combined:find("accessory", 1, true)
+		or combined:find("item", 1, true)
+		or combined:find("material", 1, true)
+		or combined:find("quest", 1, true)
+	then
+		return "Other"
+	elseif combined:find("melee", 1, true) then
 		return "Melee"
 	elseif combined:find("sword", 1, true) then
 		return "Sword"
@@ -180,7 +186,7 @@ local function getToolCategory(tool)
 	if name:find("-", 1, true) or lower:find("fruit", 1, true) then
 		return "Fruit"
 	end
-	return "Melee"
+	return "Other"
 end
 
 local function matchesSelectedCategory(tool, category)
