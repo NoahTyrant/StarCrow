@@ -648,10 +648,24 @@ end)
 
 local farmMobIdx = 1
 
+local function farmEntity(hrp, targetObj)
+	local mHum = targetObj:FindFirstChildOfClass("Humanoid")
+	local mHrp = targetObj:FindFirstChild("HumanoidRootPart") or targetObj:FindFirstChild("Head")
+	if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
+		currentFarmMob = targetObj
+		currentFarmHum = mHum
+		local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
+		farmTargetCF = targetCF
+		hrp.CFrame = targetCF
+		return true
+	end
+	return false
+end
+
 task.spawn(function()
 	while not Fluent.Unloaded do
 		task.wait(0.1)
-		if Config.AutoFarmBoss then
+		if Config.AutoFarmBoss or Config.AutoFarmMob or Config.AutoFarm then
 			Config.FastAttack = true
 			setClickBlocked(true)
 			pcall(function()
@@ -666,29 +680,57 @@ task.spawn(function()
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 
-				local boss = findTargetBoss(hrp)
-				if boss then
-					local q = isBossEntry(boss.Name)
-					if q and q.LevelReq <= getPlayerLevel() then
-						tryStartQuest(q)
+				if Config.AutoFarmBoss then
+					local boss = findTargetBoss(hrp)
+					if boss then
+						local q = isBossEntry(boss.Name)
+						if q and q.LevelReq <= getPlayerLevel() then
+							tryStartQuest(q)
+						end
+						if farmEntity(hrp, boss) then
+							return
+						end
 					end
-					local mHum = boss:FindFirstChildOfClass("Humanoid")
-					local mHrp = boss:FindFirstChild("HumanoidRootPart") or boss:FindFirstChild("Head")
-					if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
-						currentFarmMob = boss
-						currentFarmHum = mHum
-						local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
-						farmTargetCF = targetCF
-						hrp.CFrame = targetCF
-					else
-						farmTargetCF = nil
-						currentFarmMob = nil
-						currentFarmHum = nil
+				end
+
+				local activeMobName = nil
+				if Config.AutoFarmMob then
+					local selectedMobs = type(Config.SelectedMobs) == "table" and Config.SelectedMobs or {}
+					local count = #selectedMobs
+					local mob = nil
+					if count > 0 then
+						if farmMobIdx < 1 or farmMobIdx > count then
+							farmMobIdx = 1
+						end
+						for step = 0, count - 1 do
+							local idx = ((farmMobIdx - 1 + step) % count) + 1
+							local candidate = findNearestMob(hrp, selectedMobs[idx])
+							if candidate then
+								farmMobIdx = idx
+								activeMobName = selectedMobs[idx]
+								mob = candidate
+								break
+							end
+						end
+						if not mob then
+							activeMobName = selectedMobs[farmMobIdx]
+						end
 					end
-				else
+					if mob and farmEntity(hrp, mob) then
+						return
+					end
+				end
+
+				if Config.AutoFarm then
+					local quest = getBestQuest()
+					tryStartQuest(quest)
+					local mob = findNearestMob(hrp, quest.Mob)
+					if mob and farmEntity(hrp, mob) then
+						return
+					end
 					currentFarmMob = nil
 					currentFarmHum = nil
-					local spawnPos = (Config.SelectedBoss ~= "" and Config.SelectedBoss ~= "All") and getSpawnPos(Config.SelectedBoss) or nil
+					local spawnPos = quest and quest.Mob and getSpawnPos(quest.Mob)
 					if spawnPos then
 						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
 						farmTargetCF = waitCF
@@ -696,62 +738,12 @@ task.spawn(function()
 					else
 						farmTargetCF = nil
 					end
-				end
-			end)
-		elseif Config.AutoFarmMob then
-			Config.FastAttack = true
-			setClickBlocked(true)
-			pcall(function()
-				local char, hum, hrp = getChar()
-				if not char then
-					farmTargetCF = nil
-					currentFarmMob = nil
-					currentFarmHum = nil
 					return
 				end
-				hum.PlatformStand = true
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
 
-				local selectedMobs = type(Config.SelectedMobs) == "table" and Config.SelectedMobs or {}
-				local count = #selectedMobs
-				local mob = nil
-				local activeMobName = nil
-				if count > 0 then
-					if farmMobIdx < 1 or farmMobIdx > count then
-						farmMobIdx = 1
-					end
-					for step = 0, count - 1 do
-						local idx = ((farmMobIdx - 1 + step) % count) + 1
-						local candidate = findNearestMob(hrp, selectedMobs[idx])
-						if candidate then
-							farmMobIdx = idx
-							activeMobName = selectedMobs[idx]
-							mob = candidate
-							break
-						end
-					end
-					if not mob then
-						activeMobName = selectedMobs[farmMobIdx]
-					end
-				end
-				if mob then
-					local mHum = mob:FindFirstChildOfClass("Humanoid")
-					local mHrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
-					if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
-						currentFarmMob = mob
-						currentFarmHum = mHum
-						local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
-						farmTargetCF = targetCF
-						hrp.CFrame = targetCF
-					else
-						farmTargetCF = nil
-						currentFarmMob = nil
-						currentFarmHum = nil
-					end
-				else
-					currentFarmMob = nil
-					currentFarmHum = nil
+				currentFarmMob = nil
+				currentFarmHum = nil
+				if Config.AutoFarmMob then
 					if not farmTargetCF then
 						local spawnPos = activeMobName and getSpawnPos(activeMobName) or nil
 						if spawnPos then
@@ -760,44 +752,8 @@ task.spawn(function()
 							hrp.CFrame = waitCF
 						end
 					end
-				end
-			end)
-		elseif Config.AutoFarm then
-			Config.FastAttack = true
-			setClickBlocked(true)
-			pcall(function()
-				local quest = getBestQuest()
-				tryStartQuest(quest)
-				local char, hum, hrp = getChar()
-				if not char then
-					farmTargetCF = nil
-					currentFarmMob = nil
-					currentFarmHum = nil
-					return
-				end
-				hum.PlatformStand = true
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
-
-				local mob = findNearestMob(hrp, quest.Mob)
-				if mob then
-					local mHum = mob:FindFirstChildOfClass("Humanoid")
-					local mHrp = mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Head")
-					if mHum and mHrp and mHum.Health > 0 and mHum:GetState() ~= Enum.HumanoidStateType.Dead then
-						currentFarmMob = mob
-						currentFarmHum = mHum
-						local targetCF = CFrame.new(mHrp.Position + Vector3.new(0, math.min(Config.FarmDistance, 10), 0)) * CFrame.Angles(math.rad(-90), 0, 0)
-						farmTargetCF = targetCF
-						hrp.CFrame = targetCF
-					else
-						farmTargetCF = nil
-						currentFarmMob = nil
-						currentFarmHum = nil
-					end
-				else
-					currentFarmMob = nil
-					currentFarmHum = nil
-					local spawnPos = quest and quest.Mob and getSpawnPos(quest.Mob)
+				elseif Config.AutoFarmBoss then
+					local spawnPos = (Config.SelectedBoss ~= "" and Config.SelectedBoss ~= "All") and getSpawnPos(Config.SelectedBoss) or nil
 					if spawnPos then
 						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
 						farmTargetCF = waitCF
@@ -2050,6 +2006,70 @@ Tabs.Misc:AddToggle("AutoKenPuzzleToggle", {
 			puzzleStatus = "None"
 		end
 		SaveConfig()
+	end,
+})
+
+Tabs.Misc:AddSection("Event")
+
+local candyPara = Tabs.Misc:AddParagraph({
+	Title = "Candy",
+	Content = "0",
+})
+
+local function refreshCandy()
+	pcall(function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local ev = remotes and remotes:FindFirstChild("TestingEvent")
+		if ev then
+			local res = ev:InvokeServer("CandyFruit", "Check")
+			local text = "0"
+			if type(res) == "table" then
+				local val = res.Candy or res.Candies or res.Amount or res.Count or res.Total or res[1]
+				text = val ~= nil and tostring(val) or HttpService:JSONEncode(res)
+			elseif res ~= nil then
+				text = tostring(res)
+			end
+			candyPara:SetDesc(text)
+		end
+	end)
+end
+
+task.spawn(function()
+	while not Fluent.Unloaded do
+		refreshCandy()
+		task.wait(3)
+	end
+end)
+
+Tabs.Misc:AddButton({
+	Title = "Buy 2x EXP",
+	Callback = function()
+		task.spawn(function()
+			pcall(function()
+				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+				local ev = remotes and remotes:FindFirstChild("TestingEvent")
+				if ev then
+					ev:InvokeServer("Candy", "Buy", 1, 1)
+				end
+			end)
+			refreshCandy()
+		end)
+	end,
+})
+
+Tabs.Misc:AddButton({
+	Title = "Buy Fruit",
+	Callback = function()
+		task.spawn(function()
+			pcall(function()
+				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+				local ev = remotes and remotes:FindFirstChild("TestingEvent")
+				if ev then
+					ev:InvokeServer("CandyFruit", "Buy", 1, 1)
+				end
+			end)
+			refreshCandy()
+		end)
 	end,
 })
 
