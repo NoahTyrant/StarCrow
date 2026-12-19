@@ -841,20 +841,44 @@ end
 
 local function isBusoActive()
 	local char = LocalPlayer.Character
-	return char and char:GetAttribute("BusoVisualActive") == true
+	if not char then
+		return false
+	end
+	return char:GetAttribute("BusoVisualActive") == true
+		or char:GetAttribute("BusoActive") == true
+		or char:GetAttribute("Buso") == true
 end
+
+local busoEquippedChar = nil
+local busoAttrSupported = false
+
+LocalPlayer.CharacterAdded:Connect(function()
+	busoEquippedChar = nil
+end)
 
 task.spawn(function()
 	while not Fluent.Unloaded do
-		task.wait(0.5)
-		if Config.AutoBuso and hasBusoAbility() and not isBusoActive() then
-			pcall(function()
-				local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-				local equipBuso = remotes and remotes:FindFirstChild("EquipBuso")
-				if equipBuso then
-					equipBuso:FireServer()
+		task.wait(0.8)
+		if Config.AutoBuso and hasBusoAbility() then
+			local char = getChar()
+			if char then
+				if isBusoActive() then
+					busoAttrSupported = true
+					busoEquippedChar = char
+				elseif busoAttrSupported or busoEquippedChar ~= char then
+					task.wait(1.2)
+					if Config.AutoBuso and LocalPlayer.Character == char and not isBusoActive() then
+						pcall(function()
+							local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+							local equipBuso = remotes and remotes:FindFirstChild("EquipBuso")
+							if equipBuso then
+								equipBuso:FireServer()
+								busoEquippedChar = char
+							end
+						end)
+					end
 				end
-			end)
+			end
 		end
 	end
 end)
@@ -1822,6 +1846,9 @@ Tabs.Main:AddToggle("AutoBusoToggle", {
 	Default = Config.AutoBuso,
 	Callback = function(Value)
 		Config.AutoBuso = Value
+		if Value then
+			busoEquippedChar = nil
+		end
 		SaveConfig()
 	end,
 })
