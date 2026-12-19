@@ -732,7 +732,6 @@ task.spawn(function()
 						end
 					end
 					if not mob then
-						farmMobIdx = (farmMobIdx % count) + 1
 						activeMobName = selectedMobs[farmMobIdx]
 					end
 				end
@@ -753,13 +752,13 @@ task.spawn(function()
 				else
 					currentFarmMob = nil
 					currentFarmHum = nil
-					local spawnPos = activeMobName and getSpawnPos(activeMobName) or nil
-					if spawnPos then
-						local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
-						farmTargetCF = waitCF
-						hrp.CFrame = waitCF
-					else
-						farmTargetCF = nil
+					if not farmTargetCF then
+						local spawnPos = activeMobName and getSpawnPos(activeMobName) or nil
+						if spawnPos then
+							local waitCF = CFrame.new(spawnPos + Vector3.new(0, 25, 0))
+							farmTargetCF = waitCF
+							hrp.CFrame = waitCF
+						end
 					end
 				end
 			end)
