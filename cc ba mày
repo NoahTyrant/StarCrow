@@ -2260,14 +2260,12 @@ end
 
 Tabs.Settings:AddSection("Setting Farm")
 
-Tabs.Settings:AddSlider("FarmDistanceSlider", {
+Tabs.Settings:AddDropdown("FarmDistanceDropdown", {
 	Title = "Farm Distance",
-	Default = math.clamp(Config.FarmDistance, 3, 10),
-	Min = 3,
-	Max = 10,
-	Rounding = 0,
+	Values = { "3", "4", "5", "6", "7", "8", "9", "10" },
+	Default = tostring(math.clamp(math.floor(Config.FarmDistance or 8), 3, 10)),
 	Callback = function(Value)
-		Config.FarmDistance = Value
+		Config.FarmDistance = tonumber(Value) or 8
 		SaveConfig()
 	end,
 })
