@@ -838,6 +838,7 @@ local BossList = {
 	"Nameless Octoparasite",
 	"Frost QueenFish",
 	"Thunder Bull Shark",
+	"Wrathful Vajra",
 	"Black Tortoise Bloodline",
 	"Vermilion Birdblood",
 }
@@ -2937,6 +2938,229 @@ Events:WaitForChild("Charge").OnClientEvent:Connect(function(remote)
 			end
 		end)
 	end
+end)
+
+task.spawn(function()
+	local trialEvent = Events:FindFirstChild("TrialEvent") or Events:WaitForChild("TrialEvent", 10)
+	local trialAction = Events:FindFirstChild("TrialAction") or Events:WaitForChild("TrialAction", 10)
+	if not trialEvent or not trialAction then
+		return
+	end
+	local trialActive = false
+	local trialPhase = ""
+	local timingToken = 0
+	local clickToken = 0
+	local osuToken = 0
+	local parkourActive = false
+	local parkourPhase = ""
+	local parkourBoss = ""
+	local parkourToken = 0
+	local function getParkourPath(bossName)
+		local tb = workspace:FindFirstChild("TrialBoss")
+		local folder = tb and tb:FindFirstChild(bossName)
+		local pathFolder = folder and folder:FindFirstChild("Path")
+		if not pathFolder then
+			return nil
+		end
+		local list = {}
+		for _, child in ipairs(pathFolder:GetChildren()) do
+			local idx = tonumber(child.Name)
+			if idx and child:IsA("BasePart") then
+				table.insert(list, { Index = idx, Pos = child.Position, Part = child })
+			end
+		end
+		table.sort(list, function(a, b)
+			return a.Index < b.Index
+		end)
+		if #list < 2 then
+			return nil
+		end
+		return list
+	end
+	local function runParkour(bossName, tok)
+		local path = getParkourPath(bossName)
+		if not path then
+			return
+		end
+		local activeTween = nil
+		local anchoredHrp = nil
+		local function cleanupTween()
+			if activeTween then
+				pcall(function()
+					activeTween:Cancel()
+				end)
+				activeTween = nil
+			end
+			if anchoredHrp and anchoredHrp.Parent then
+				anchoredHrp.Anchored = false
+				anchoredHrp.AssemblyLinearVelocity = Vector3.zero
+			end
+			anchoredHrp = nil
+		end
+		local idx = 1
+		while parkourActive and tok == parkourToken and parkourPhase == "Run" and idx <= #path do
+			if Config.AutoMiniGame then
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if char and hrp and hum and hum.Health > 0 then
+					anchoredHrp = hrp
+					hrp.Anchored = true
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					local targetPos = path[idx].Pos
+					local dist = (targetPos - hrp.Position).Magnitude
+					local duration = math.max(dist / 50, 0.02)
+					local lookTarget = (idx < #path) and path[idx + 1].Pos or targetPos
+					local targetCF = (lookTarget - targetPos).Magnitude > 0.1 and CFrame.lookAt(targetPos, lookTarget) or CFrame.new(targetPos)
+					local done = false
+					activeTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+						CFrame = targetCF,
+					})
+					activeTween.Completed:Once(function()
+						done = true
+					end)
+					activeTween:Play()
+					while not done do
+						if not parkourActive or tok ~= parkourToken or parkourPhase ~= "Run" or not Config.AutoMiniGame or not hrp.Parent then
+							cleanupTween()
+							return
+						end
+						task.wait(0.02)
+					end
+					activeTween = nil
+					local wpPart = path[idx].Part
+					if wpPart and wpPart.Parent and firetouchinterest then
+						pcall(function()
+							firetouchinterest(hrp, wpPart, 0)
+							firetouchinterest(hrp, wpPart, 1)
+						end)
+					end
+					idx = idx + 1
+				else
+					task.wait(0.05)
+				end
+			else
+				cleanupTween()
+				task.wait(0.05)
+			end
+		end
+		cleanupTween()
+	end
+	trialEvent.OnClientEvent:Connect(function(kind, data)
+		if kind == "Start" then
+			if type(data) == "table" and data.Mode == "Parkour" then
+				trialActive = false
+				parkourActive = true
+				parkourPhase = "Start"
+				parkourBoss = tostring(data.Boss or "White Tiger")
+				parkourToken = parkourToken + 1
+			else
+				parkourActive = false
+				parkourToken = parkourToken + 1
+				trialActive = type(data) == "table" and data.Mode ~= "Parkour"
+				trialPhase = "Start"
+			end
+			timingToken = timingToken + 1
+			clickToken = clickToken + 1
+			osuToken = osuToken + 1
+			return
+		end
+		if kind == "End" or kind == "Over" or kind == "Result" then
+			if parkourActive then
+				parkourActive = false
+				parkourPhase = kind
+				parkourToken = parkourToken + 1
+			end
+			if kind == "End" or kind == "Over" then
+				trialActive = false
+				trialPhase = kind
+				timingToken = timingToken + 1
+				clickToken = clickToken + 1
+				osuToken = osuToken + 1
+			end
+			return
+		end
+		if parkourActive and kind == "Phase" and type(data) == "table" then
+			parkourPhase = tostring(data.Name or "")
+			if parkourPhase == "Run" then
+				parkourToken = parkourToken + 1
+				local tok = parkourToken
+				local bName = parkourBoss
+				task.spawn(runParkour, bName, tok)
+			end
+			return
+		end
+		if not trialActive then
+			return
+		end
+		if kind == "Chain" and type(data) == "table" then
+			if not Config.AutoMiniGame then
+				return
+			end
+			local tok = osuToken
+			for _, v in ipairs(data) do
+				if type(v) == "table" and tonumber(v.Id) then
+					local delaySec = math.max(0, tonumber(v.At) or 0) + 0.05
+					local id = tonumber(v.Id)
+					task.delay(delaySec, function()
+						if trialActive and tok == osuToken and Config.AutoMiniGame then
+							pcall(function()
+								trialAction:FireServer("Osu", id)
+							end)
+						end
+					end)
+				end
+			end
+			return
+		end
+		if kind == "BlockResult" then
+			clickToken = clickToken + 1
+			return
+		end
+		if kind == "Phase" and type(data) == "table" then
+			local name = data.Name
+			trialPhase = tostring(name or "")
+			if name == "Timing" then
+				timingToken = timingToken + 1
+				local tok = timingToken
+				local need = tonumber(data.Hits) or 10
+				task.spawn(function()
+					for i = 1, need do
+						if not trialActive or tok ~= timingToken or trialPhase ~= "Timing" then
+							return
+						end
+						if Config.AutoMiniGame then
+							pcall(function()
+								trialAction:FireServer("Timing", { Hit = true, Index = i })
+							end)
+						end
+						task.wait(0.08)
+					end
+				end)
+			elseif name == "Block" then
+				clickToken = clickToken + 1
+				local tok = clickToken
+				local need = tonumber(data.Clicks) or 100
+				local cd = math.max(tonumber(data.Cooldown) or 0.1, 0.05)
+				local endAt = os.clock() + (tonumber(data.Time) or 15)
+				task.spawn(function()
+					local count = 0
+					while trialActive and tok == clickToken and trialPhase == "Block" and count < need and os.clock() < endAt do
+						if Config.AutoMiniGame then
+							count = count + 1
+							pcall(function()
+								trialAction:FireServer("Click")
+							end)
+						end
+						task.wait(cd)
+					end
+				end)
+			else
+				timingToken = timingToken + 1
+				clickToken = clickToken + 1
+			end
+		end
+	end)
 end)
 
 local function clearPlayerESP()
@@ -7792,7 +8016,7 @@ end);
 				pcall(function()
 					Fluent:Notify({
 						Title = "Auto Mini Game",
-						Content = "Support Enzo Long DiaoHai Namless Octoparasite Black Tortoise Bloodline",
+						Content = "Support Enzo, Long DiaoHai, Namless Octoparasite, Black Tortoise Bloodline, Wrathful Vajra, White Tiger",
 						Duration = 3,
 					})
 				end)
