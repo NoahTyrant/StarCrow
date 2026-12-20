@@ -2982,69 +2982,139 @@ task.spawn(function()
 		if not path then
 			return
 		end
-		local activeTween = nil
-		local anchoredHrp = nil
-		local function cleanupTween()
-			if activeTween then
-				pcall(function()
-					activeTween:Cancel()
-				end)
-				activeTween = nil
-			end
-			if anchoredHrp and anchoredHrp.Parent then
-				anchoredHrp.Anchored = false
-				anchoredHrp.AssemblyLinearVelocity = Vector3.zero
-			end
-			anchoredHrp = nil
-		end
+		local tb = workspace:FindFirstChild("TrialBoss")
+		local bossFolder = tb and tb:FindFirstChild(bossName)
+		local pathFolder = bossFolder and bossFolder:FindFirstChild("Path")
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		local idx = 1
+		local lastJump = 0
+		local steerSign = 0
+		local steerUntil = 0
 		while parkourActive and tok == parkourToken and parkourPhase == "Run" and idx <= #path do
 			if Config.AutoMiniGame then
 				local char = LocalPlayer.Character
 				local hrp = char and char:FindFirstChild("HumanoidRootPart")
 				local hum = char and char:FindFirstChildOfClass("Humanoid")
 				if char and hrp and hum and hum.Health > 0 then
-					anchoredHrp = hrp
-					hrp.Anchored = true
-					hrp.AssemblyLinearVelocity = Vector3.zero
-					local targetPos = path[idx].Pos
-					local dist = (targetPos - hrp.Position).Magnitude
-					local duration = math.max(dist / 50, 0.02)
-					local lookTarget = (idx < #path) and path[idx + 1].Pos or targetPos
-					local targetCF = (lookTarget - targetPos).Magnitude > 0.1 and CFrame.lookAt(targetPos, lookTarget) or CFrame.new(targetPos)
-					local done = false
-					activeTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
-						CFrame = targetCF,
-					})
-					activeTween.Completed:Once(function()
-						done = true
-					end)
-					activeTween:Play()
-					while not done do
-						if not parkourActive or tok ~= parkourToken or parkourPhase ~= "Run" or not Config.AutoMiniGame or not hrp.Parent then
-							cleanupTween()
-							return
+					local exclude = { char }
+					if pathFolder then
+						table.insert(exclude, pathFolder)
+					end
+					local localFolder = workspace:FindFirstChild("TrialParkourLocal")
+					if localFolder then
+						table.insert(exclude, localFolder)
+					end
+					rayParams.FilterDescendantsInstances = exclude
+					while idx < #path do
+						local p = path[idx].Pos
+						local flat = Vector3.new(p.X - hrp.Position.X, 0, p.Z - hrp.Position.Z).Magnitude
+						if flat <= 4.5 and math.abs(p.Y - hrp.Position.Y) <= 10 then
+							idx = idx + 1
+						else
+							break
 						end
-						task.wait(0.02)
 					end
-					activeTween = nil
-					local wpPart = path[idx].Part
-					if wpPart and wpPart.Parent and firetouchinterest then
-						pcall(function()
-							firetouchinterest(hrp, wpPart, 0)
-							firetouchinterest(hrp, wpPart, 1)
-						end)
+					local target = path[idx].Pos
+					local moveTarget = target
+					local dir = Vector3.new(target.X - hrp.Position.X, 0, target.Z - hrp.Position.Z)
+					local flatDist = dir.Magnitude
+					if flatDist > 0.4 then
+						local unit = dir.Unit
+						local rightVec = Vector3.new(-unit.Z, 0, unit.X)
+						local now = os.clock()
+						local function isBlockedAt(origin, castDir, dist)
+							local h1 = workspace:Raycast(origin - Vector3.new(0, 1.5, 0), castDir * dist, rayParams)
+							if h1 and h1.Instance.CanCollide then
+								return true
+							end
+							local h2 = workspace:Raycast(origin, castDir * dist, rayParams)
+							if h2 and h2.Instance.CanCollide then
+								return true
+							end
+							return false
+						end
+						local blocked = isBlockedAt(hrp.Position, unit, 8)
+							or isBlockedAt(hrp.Position + rightVec * 1.2, unit, 6.5)
+							or isBlockedAt(hrp.Position - rightVec * 1.2, unit, 6.5)
+						local steered = false
+						if blocked or now < steerUntil then
+							local order = steerSign ~= 0 and { steerSign, -steerSign } or { -1, 1 }
+							local bestSide = nil
+							local chosenSign = 0
+							for _, sign in ipairs(order) do
+								for _, width in ipairs({ 4.5, 7 }) do
+									local sideOffset = rightVec * (sign * width)
+									local sidePos = hrp.Position + sideOffset
+									local sideGround = workspace:Raycast(sidePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams)
+									local sideBlocked = isBlockedAt(hrp.Position, rightVec * sign, width)
+									local fwdBlocked = isBlockedAt(sidePos, unit, 6)
+									if sideGround and not sideBlocked and not fwdBlocked then
+										bestSide = sidePos + unit * 6
+										chosenSign = sign
+										break
+									end
+								end
+								if bestSide then
+									break
+								end
+							end
+							if bestSide then
+								moveTarget = bestSide
+								steered = true
+								if blocked then
+									steerSign = chosenSign
+									steerUntil = now + 0.35
+								end
+							else
+								steerUntil = 0
+							end
+						end
+						hum:MoveTo(moveTarget)
+						local moveDir = Vector3.new(moveTarget.X - hrp.Position.X, 0, moveTarget.Z - hrp.Position.Z)
+						local moveUnit = moveDir.Magnitude > 0.2 and moveDir.Unit or unit
+						local grounded = hum.FloorMaterial ~= Enum.Material.Air
+						if grounded and now - lastJump >= 0.3 then
+							local shouldJump = false
+							local vel = hrp.AssemblyLinearVelocity
+							local horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+							local edgeDist = math.clamp(horizSpeed * 0.14, 1.8, 3.2)
+							local edgeRay = workspace:Raycast(hrp.Position + moveUnit * edgeDist + Vector3.new(0, 0.5, 0), Vector3.new(0, -8, 0), rayParams)
+							if not edgeRay then
+								shouldJump = true
+							end
+							if not shouldJump and blocked and not steered and isBlockedAt(hrp.Position, unit, 3.5) then
+								shouldJump = true
+							end
+							if not shouldJump and target.Y - hrp.Position.Y > 2.2 and flatDist <= 10 then
+								shouldJump = true
+							end
+							if shouldJump then
+								lastJump = now
+								hum.Jump = true
+								hum:ChangeState(Enum.HumanoidStateType.Jumping)
+							end
+						elseif not grounded and now - lastJump >= 0.35 then
+							local velY = hrp.AssemblyLinearVelocity.Y
+							if hrp.Position.Y < target.Y - 2 and velY < -2 then
+								lastJump = now
+								hum.Jump = true
+								hum:ChangeState(Enum.HumanoidStateType.Jumping)
+							end
+						end
+					else
+						hum:MoveTo(moveTarget)
 					end
-					idx = idx + 1
-				else
-					task.wait(0.05)
 				end
-			else
-				cleanupTween()
-				task.wait(0.05)
 			end
+			task.wait(0.02)
 		end
-		cleanupTween()
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hrp and hum then
+			hum:MoveTo(hrp.Position)
+		end
 	end
 	trialEvent.OnClientEvent:Connect(function(kind, data)
 		if kind == "Start" then
