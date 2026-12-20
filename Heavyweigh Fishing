@@ -1855,6 +1855,53 @@ local function IsSkillKeyReady(char, key)
 	return btn ~= nil and btn.Visible == true
 end
 
+local function TriggerGuiButton(btn)
+	if not btn then
+		return false
+	end
+	if not btn:IsA("GuiButton") then
+		btn = btn:FindFirstChildWhichIsA("GuiButton", true)
+			or (btn.Parent and btn.Parent:IsA("GuiButton") and btn.Parent)
+			or nil
+		if not btn then
+			return false
+		end
+	end
+	local triggered = false
+	local sigNames = { "MouseButton1Click", "Activated", "MouseButton1Down", "MouseButton1Up" }
+	if getconnections then
+		for _, sName in ipairs(sigNames) do
+			local okSig, sig = pcall(function()
+				return btn[sName]
+			end)
+			if okSig and sig then
+				pcall(function()
+					for _, conn in pairs(getconnections(sig)) do
+						if conn.Function then
+							task.spawn(conn.Function)
+							triggered = true
+						elseif conn.Fire then
+							conn:Fire()
+							triggered = true
+						end
+					end
+				end)
+			end
+		end
+	end
+	if firesignal then
+		for _, sName in ipairs(sigNames) do
+			pcall(function()
+				firesignal(btn[sName])
+				triggered = true
+			end)
+		end
+	end
+	return triggered
+end
+
+do
+local UltraMiniGame = MainGui and MainGui:FindFirstChild("UltraMiniGame")
 local rhythmLanes = { "A", "S", "D" }
 local rhythmKeyMap = {
 	A = Enum.KeyCode.A,
@@ -1927,51 +1974,6 @@ local function BindFishingBarLock()
 end
 
 BindFishingBarLock()
-
-local function TriggerGuiButton(btn)
-	if not btn then
-		return false
-	end
-	if not btn:IsA("GuiButton") then
-		btn = btn:FindFirstChildWhichIsA("GuiButton", true)
-			or (btn.Parent and btn.Parent:IsA("GuiButton") and btn.Parent)
-			or nil
-		if not btn then
-			return false
-		end
-	end
-	local triggered = false
-	local sigNames = { "MouseButton1Click", "Activated", "MouseButton1Down", "MouseButton1Up" }
-	if getconnections then
-		for _, sName in ipairs(sigNames) do
-			local okSig, sig = pcall(function()
-				return btn[sName]
-			end)
-			if okSig and sig then
-				pcall(function()
-					for _, conn in pairs(getconnections(sig)) do
-						if conn.Function then
-							task.spawn(conn.Function)
-							triggered = true
-						elseif conn.Fire then
-							conn:Fire()
-							triggered = true
-						end
-					end
-				end)
-			end
-		end
-	end
-	if firesignal then
-		for _, sName in ipairs(sigNames) do
-			pcall(function()
-				firesignal(btn[sName])
-				triggered = true
-			end)
-		end
-	end
-	return triggered
-end
 
 local getupval = (debug and debug.getupvalue) or getupvalue
 
@@ -2205,8 +2207,336 @@ local function StepRhythmMiniGame()
 	end
 end
 
-do
+local GuiService = game:GetService("GuiService")
+local getupvals = (debug and debug.getupvalues) or getupvalues
+local cachedTrialState = nil
+local cachedTrialInputFn = nil
+local lastTrialSessionScan = 0
+local ultraLastFrameT = 0
+local ultraFrameDt = 0.0167
+local ultraTimingPrevT = 0
+local ultraTimingPrevX = 0
+local ultraTimingVel = 0
+local ultraTimingLastHit = 0
+local ultraTimingLastHb = -1
+local ultraBlockLastClick = 0
+local osuSeenAt = setmetatable({}, { __mode = "k" })
+local osuLastTry = setmetatable({}, { __mode = "k" })
+
+local function ExtractTrialStateFromFn(fn)
+	if type(fn) ~= "function" then
+		return nil
+	end
+	if getupvals then
+		local ok, ups = pcall(getupvals, fn)
+		if ok and type(ups) == "table" then
+			for _, uv in pairs(ups) do
+				if type(uv) == "table" and not uv.Closed and type(uv.Circles) == "table" and type(uv.Hover) == "table" and uv.BossName ~= nil then
+					return uv
+				end
+			end
+		end
+	end
+	if getupval then
+		for i = 1, 8 do
+			local ok, uv = pcall(getupval, fn, i)
+			if ok and type(uv) == "table" and not uv.Closed and type(uv.Circles) == "table" and type(uv.Hover) == "table" and uv.BossName ~= nil then
+				return uv
+			end
+		end
+	end
+	return nil
+end
+
+local function GetTrialBossSession(now)
+	if cachedTrialState and not cachedTrialState.Closed then
+		return cachedTrialState, cachedTrialInputFn
+	end
+	cachedTrialState = nil
+	cachedTrialInputFn = nil
+	if now - lastTrialSessionScan < 0.15 then
+		return nil, nil
+	end
+	lastTrialSessionScan = now
+	if not getconnections or not (getupval or getupvals) then
+		return nil, nil
+	end
+	local okConns, inputConns = pcall(getconnections, UserInputService.InputBegan)
+	if okConns and type(inputConns) == "table" then
+		for _, conn in pairs(inputConns) do
+			local okFn, fn = pcall(function()
+				return conn.Function
+			end)
+			if okFn and type(fn) == "function" then
+				local found = ExtractTrialStateFromFn(fn)
+				if found then
+					cachedTrialState = found
+					cachedTrialInputFn = fn
+					break
+				end
+			end
+		end
+	end
+	if not cachedTrialState then
+		local te = Events:FindFirstChild("TrialEvent")
+		if te then
+			local okTe, teConns = pcall(getconnections, te.OnClientEvent)
+			if okTe and type(teConns) == "table" then
+				for _, conn in pairs(teConns) do
+					local okFn, fn = pcall(function()
+						return conn.Function
+					end)
+					if okFn and type(fn) == "function" then
+						local found = ExtractTrialStateFromFn(fn)
+						if found then
+							cachedTrialState = found
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+	return cachedTrialState, cachedTrialInputFn
+end
+
+local function SendTrialBossPress(inputFn)
+	if type(inputFn) == "function" then
+		local ok = pcall(inputFn, {
+			UserInputType = Enum.UserInputType.MouseButton1,
+			KeyCode = Enum.KeyCode.Unknown,
+		}, false)
+		if ok then
+			return true
+		end
+	end
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+		local cx = math.floor(vp.X * 0.5)
+		local cy = math.floor(vp.Y * 0.5)
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		task.delay(0.01, function()
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+		end)
+	end)
+	return false
+end
+
+local function ClickOsuButtonFallback(btn)
+	if not btn then
+		return
+	end
+	local ring = btn:FindFirstChild("Circle")
+	TriggerGuiButton(btn)
+	if ring and not ring.Visible then
+		return
+	end
+	pcall(function()
+		local insetY = (MainGui and MainGui.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
+		local cx = math.floor(btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5)
+		local cy = math.floor(btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + insetY)
+		VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		task.delay(0.015, function()
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+		end)
+	end)
+end
+
+local function StepUltraMiniGame()
+	if not UltraMiniGame or not UltraMiniGame.Parent then
+		if not MainGui or not MainGui.Parent then
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			MainGui = pg and pg:FindFirstChild("MainGui")
+		end
+		UltraMiniGame = MainGui and MainGui:FindFirstChild("UltraMiniGame")
+	end
+	if not UltraMiniGame or not UltraMiniGame.Visible then
+		ultraTimingPrevT = 0
+		ultraLastFrameT = 0
+		return
+	end
+
+	local now = os.clock()
+	if ultraLastFrameT > 0 then
+		local fdt = now - ultraLastFrameT
+		if fdt >= 0.005 and fdt <= 0.1 then
+			ultraFrameDt = ultraFrameDt * 0.7 + fdt * 0.3
+		end
+	end
+	ultraLastFrameT = now
+
+	local trialState, trialInputFn = GetTrialBossSession(now)
+
+	local ultraBar = UltraMiniGame:FindFirstChild("BossFightBar")
+	if ultraBar and ultraBar.Visible then
+		if trialState and type(trialState.Timing) == "table" then
+			local tm = trialState.Timing
+			local hits = tonumber(tm.Hits) or 0
+			local need = tonumber(tm.Need) or 10
+			local lastClick = tonumber(tm.LastClick) or 0
+			if hits < need and (now - lastClick) >= 0.045 and (now - ultraTimingLastHit) >= 0.12 then
+				local period = tonumber(tm.Period) or 0
+				local speed = tonumber(tm.Speed) or 0
+				local travel = tonumber(tm.Travel) or 0
+				local t0 = tonumber(tm.T0) or 0
+				local lo = tonumber(tm.Lo) or 0
+				local left = tonumber(tm.Left) or 0
+				local hbw = tonumber(tm.HitboxW) or 0.11
+				if period > 0 and speed > 0 then
+					local evalClock = (type(trialInputFn) == "function") and (now - 0.025) or (now + ultraFrameDt - 0.025)
+					local dist = ((evalClock - t0) % period) * speed
+					if travel < dist then
+						dist = 2 * travel - dist
+					end
+					local curX = lo + dist
+					local pad = hbw * 0.12
+					if curX >= (left - pad) and curX <= (left + hbw + pad) then
+						ultraTimingLastHit = now
+						SendTrialBossPress(trialInputFn)
+					end
+				end
+			end
+		else
+			local doneHits = false
+			local readyTime = UltraMiniGame:FindFirstChild("ReadyTime")
+			local notifyLbl = readyTime and readyTime:FindFirstChild("Notify")
+			if notifyLbl and readyTime.Visible then
+				local a, b = string.match(tostring(notifyLbl.Text or ""), "^(%d+)%s*/%s*(%d+)$")
+				if a and b and tonumber(a) >= tonumber(b) then
+					doneHits = true
+				end
+			end
+			if not doneHits then
+				local bar = ultraBar:FindFirstChild("Bar")
+				local hitbox = ultraBar:FindFirstChild("Hitbox")
+				if bar and hitbox then
+					local barW = bar.Size.X.Scale
+					local barCenter = bar.Position.X.Scale + barW * (0.5 - bar.AnchorPoint.X)
+					local hbW = hitbox.Size.X.Scale
+					local hbLeft = hitbox.Position.X.Scale - hbW * hitbox.AnchorPoint.X
+					if ultraTimingPrevT > 0 then
+						local dt = now - ultraTimingPrevT
+						local dx = barCenter - ultraTimingPrevX
+						if dt >= 0.008 and dt < 0.12 and math.abs(dx) > 0.0002 then
+							ultraTimingVel = math.clamp(dx / dt, -3.5, 3.5)
+							ultraTimingPrevT = now
+							ultraTimingPrevX = barCenter
+						elseif dt >= 0.12 then
+							ultraTimingVel = 0
+							ultraTimingPrevT = now
+							ultraTimingPrevX = barCenter
+						end
+					else
+						ultraTimingPrevT = now
+						ultraTimingPrevX = barCenter
+						ultraTimingVel = 0
+					end
+					local lo = barW * 0.5
+					local hi = 1 - barW * 0.5
+					local leadTime = math.clamp(0.038 - ultraFrameDt, 0.004, 0.024)
+					local shift = math.clamp(ultraTimingVel * leadTime, -hbW * 0.35, hbW * 0.35)
+					local evalX = barCenter - shift
+					if evalX < lo then
+						evalX = 2 * lo - evalX
+					elseif evalX > hi then
+						evalX = 2 * hi - evalX
+					end
+					local hbChanged = math.abs(hbLeft - ultraTimingLastHb) > 0.001
+					local canClick = (hbChanged and (now - ultraTimingLastHit) >= 0.12)
+						or ((now - ultraTimingLastHit) >= 0.32)
+					local barNearBox = barCenter >= (hbLeft - hbW * 0.12) and barCenter <= (hbLeft + hbW * 1.12)
+					local evalInBox = evalX >= (hbLeft - hbW * 0.04) and evalX <= (hbLeft + hbW * 1.04)
+					if canClick and barNearBox and evalInBox then
+						ultraTimingLastHit = now
+						ultraTimingLastHb = hbLeft
+						SendTrialBossPress(nil)
+					end
+				end
+			end
+		end
+	else
+		ultraTimingPrevT = 0
+	end
+
+	local ultraClick = UltraMiniGame:FindFirstChild("UltraClick")
+	local clickBtn = ultraClick and ultraClick:FindFirstChild("Button")
+	if clickBtn and clickBtn.Visible then
+		if trialState and type(trialState.Click) == "table" then
+			local ck = trialState.Click
+			local count = tonumber(ck.Count) or 0
+			local need = tonumber(ck.Need) or 100
+			local last = tonumber(ck.Last) or 0
+			local cd = tonumber(ck.Cooldown) or 0.1
+			local endAt = tonumber(ck.EndAt) or 0
+			if count < need and now <= endAt then
+				local remainTime = endAt - now
+				local remainClicks = need - count
+				local safeCd = (remainTime > remainClicks * (cd + 0.006) + 0.4) and (cd + 0.004) or cd
+				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.8, 0.025) then
+					ultraBlockLastClick = now
+					SendTrialBossPress(trialInputFn)
+				end
+			end
+		else
+			local chargeLbl = clickBtn:FindFirstChild("Charge")
+			local chargeTxt = chargeLbl and tostring(chargeLbl.Text or "") or ""
+			if chargeTxt ~= "100%" and (now - ultraBlockLastClick) >= 0.035 then
+				ultraBlockLastClick = now
+				SendTrialBossPress(nil)
+			end
+		end
+	end
+
+	local osuFrame = UltraMiniGame:FindFirstChild("Osu")
+	if trialState and type(trialState.Circles) == "table" then
+		for _, c in pairs(trialState.Circles) do
+			if type(c) == "table" and not c.Done and c.Button and c.Button.Parent then
+				local born = tonumber(c.Born) or 0
+				local life = tonumber(c.Life) or 0.8
+				local waitNeeded = math.clamp(life * 0.28, 0.06, 0.18)
+				if (now - born) >= waitNeeded and (now - (osuLastTry[c] or 0)) >= 0.06 then
+					osuLastTry[c] = now
+					TriggerGuiButton(c.Button)
+					if not c.Done and trialInputFn and not trialState.Timing and not trialState.Click then
+						if type(trialState.Hover) == "table" then
+							trialState.Hover[c] = true
+						end
+						pcall(trialInputFn, {
+							UserInputType = Enum.UserInputType.Keyboard,
+							KeyCode = Enum.KeyCode.E,
+						}, false)
+					end
+					if not c.Done then
+						ClickOsuButtonFallback(c.Button)
+					end
+				end
+			end
+		end
+	elseif osuFrame then
+		for _, child in ipairs(osuFrame:GetChildren()) do
+			if child.Name == "TrialCircle" and child:IsA("GuiObject") and child.Visible then
+				local ring = child:FindFirstChild("Circle")
+				if not ring or ring.Visible then
+					if not osuSeenAt[child] then
+						osuSeenAt[child] = now
+					end
+					local ready = (ring and ring.Size.X.Scale <= 1.65) or ((now - osuSeenAt[child]) >= 0.12)
+					if ready and (now - (osuLastTry[child] or 0)) >= 0.06 then
+						osuLastTry[child] = now
+						ClickOsuButtonFallback(child)
+					end
+				end
+			end
+		end
+	end
+end
+
 	local function StepFishingFrame(includeRhythm)
+		if includeRhythm and Config.AutoMiniGame then
+			StepUltraMiniGame()
+		end
 		if not FishingGui or not FishingGui.Visible then
 			return
 		end
@@ -2941,16 +3271,10 @@ Events:WaitForChild("Charge").OnClientEvent:Connect(function(remote)
 end)
 
 task.spawn(function()
-	local trialEvent = Events:FindFirstChild("TrialEvent") or Events:WaitForChild("TrialEvent", 10)
-	local trialAction = Events:FindFirstChild("TrialAction") or Events:WaitForChild("TrialAction", 10)
-	if not trialEvent or not trialAction then
+	local trialEvent = Events:FindFirstChild("TrialEvent") or Events:WaitForChild("TrialEvent")
+	if not trialEvent then
 		return
 	end
-	local trialActive = false
-	local trialPhase = ""
-	local timingToken = 0
-	local clickToken = 0
-	local osuToken = 0
 	local parkourActive = false
 	local parkourPhase = ""
 	local parkourBoss = ""
@@ -2975,6 +3299,25 @@ task.spawn(function()
 		if #list < 2 then
 			return nil
 		end
+		local floorRay = RaycastParams.new()
+		floorRay.FilterType = Enum.RaycastFilterType.Exclude
+		local ex = { pathFolder }
+		if LocalPlayer.Character then
+			table.insert(ex, LocalPlayer.Character)
+		end
+		local localFolder = workspace:FindFirstChild("TrialParkourLocal")
+		if localFolder then
+			table.insert(ex, localFolder)
+		end
+		floorRay.FilterDescendantsInstances = ex
+		for _, wp in ipairs(list) do
+			local hit = workspace:Raycast(wp.Pos + Vector3.new(0, 3, 0), Vector3.new(0, -18, 0), floorRay)
+			if hit and hit.Instance.CanCollide and hit.Position.Y <= wp.Pos.Y + 0.5 then
+				wp.FloorY = hit.Position.Y
+			else
+				wp.FloorY = wp.Pos.Y - 3
+			end
+		end
 		return list
 	end
 	local function runParkour(bossName, tok)
@@ -2991,6 +3334,100 @@ task.spawn(function()
 		local lastJump = 0
 		local steerSign = 0
 		local steerUntil = 0
+		local airPad = nil
+		local padConn = nil
+		local startPos = nil
+		local startFloorY = nil
+		local airRatchetY = nil
+		local lastRatchetIdx = 1
+		local function destroyAirPad()
+			if padConn then
+				pcall(function()
+					padConn:Disconnect()
+				end)
+				padConn = nil
+			end
+			if airPad then
+				pcall(function()
+					airPad:Destroy()
+				end)
+				airPad = nil
+			end
+		end
+		local function ensureAirPad()
+			if airPad and airPad.Parent then
+				return airPad
+			end
+			local p = Instance.new("Part")
+			p.Name = "TrialStepPad"
+			p.Size = Vector3.new(18, 0.5, 18)
+			p.Transparency = 1
+			p.CastShadow = false
+			p.Anchored = true
+			p.CanCollide = true
+			p.CanTouch = false
+			p.CanQuery = false
+			p.Parent = workspace:FindFirstChild("TrialParkourLocal") or workspace
+			airPad = p
+			return p
+		end
+		local function updateAirPad()
+			if not parkourActive or tok ~= parkourToken or parkourPhase ~= "Run" or not Config.AutoMiniGame then
+				if airPad then
+					airPad.CanCollide = false
+				end
+				return
+			end
+			local char = LocalPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not (char and hrp and hum and hum.Health > 0) then
+				return
+			end
+			local footOffset = (hum.RigType == Enum.HumanoidRigType.R6) and (hrp.Size.Y * 0.5 + 2) or (hum.HipHeight + hrp.Size.Y * 0.5)
+			local footY = hrp.Position.Y - footOffset
+			if not startPos then
+				startPos = hrp.Position
+				startFloorY = footY
+			end
+			local curIdx = math.clamp(idx, 1, #path)
+			if curIdx ~= lastRatchetIdx then
+				lastRatchetIdx = curIdx
+				airRatchetY = nil
+			end
+			local p0 = curIdx > 1 and path[curIdx - 1].Pos or startPos
+			local f0 = curIdx > 1 and path[curIdx - 1].FloorY or startFloorY
+			local p1 = path[curIdx].Pos
+			local f1 = path[curIdx].FloorY
+			local segVec = Vector3.new(p1.X - p0.X, 0, p1.Z - p0.Z)
+			local segLenSq = segVec:Dot(segVec)
+			local t = 0
+			if segLenSq > 0.01 then
+				t = math.clamp(Vector3.new(hrp.Position.X - p0.X, 0, hrp.Position.Z - p0.Z):Dot(segVec) / segLenSq, 0, 1)
+			end
+			local segFloorY = f0 + (f1 - f0) * t
+			local downHit = workspace:Raycast(hrp.Position, Vector3.new(0, -(footOffset + 4), 0), rayParams)
+			local hasRealGround = downHit and downHit.Instance.CanCollide and downHit.Position.Y >= math.min(f0, f1) - 1.5 and downHit.Position.Y <= hrp.Position.Y - 1
+			local desiredTopY
+			if hasRealGround then
+				airRatchetY = nil
+				desiredTopY = downHit.Position.Y - 0.12
+			else
+				if f1 > f0 then
+					airRatchetY = math.max(airRatchetY or f0, math.min(footY, f1))
+					desiredTopY = math.max(segFloorY, airRatchetY) - 0.05
+					if desiredTopY > footY + 0.35 then
+						desiredTopY = footY + 0.35
+					end
+				else
+					desiredTopY = segFloorY - 0.05
+				end
+			end
+			local pad = ensureAirPad()
+			pad.CanCollide = true
+			pad.CFrame = CFrame.new(hrp.Position.X, desiredTopY - pad.Size.Y * 0.5, hrp.Position.Z)
+		end
+		padConn = RunService.Heartbeat:Connect(updateAirPad)
 		while parkourActive and tok == parkourToken and parkourPhase == "Run" and idx <= #path do
 			if Config.AutoMiniGame then
 				local char = LocalPlayer.Character
@@ -3005,7 +3442,11 @@ task.spawn(function()
 					if localFolder then
 						table.insert(exclude, localFolder)
 					end
+					if airPad then
+						table.insert(exclude, airPad)
+					end
 					rayParams.FilterDescendantsInstances = exclude
+					updateAirPad()
 					while idx < #path do
 						local p = path[idx].Pos
 						local flat = Vector3.new(p.X - hrp.Position.X, 0, p.Z - hrp.Position.Z).Magnitude
@@ -3042,16 +3483,21 @@ task.spawn(function()
 							local order = steerSign ~= 0 and { steerSign, -steerSign } or { -1, 1 }
 							local bestSide = nil
 							local chosenSign = 0
-							for _, sign in ipairs(order) do
-								for _, width in ipairs({ 4.5, 7 }) do
-									local sideOffset = rightVec * (sign * width)
-									local sidePos = hrp.Position + sideOffset
-									local sideGround = workspace:Raycast(sidePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams)
-									local sideBlocked = isBlockedAt(hrp.Position, rightVec * sign, width)
-									local fwdBlocked = isBlockedAt(sidePos, unit, 6)
-									if sideGround and not sideBlocked and not fwdBlocked then
-										bestSide = sidePos + unit * 6
-										chosenSign = sign
+							for _, requireRealGround in ipairs({ true, false }) do
+								for _, sign in ipairs(order) do
+									for _, width in ipairs({ 4.5, 7 }) do
+										local sideOffset = rightVec * (sign * width)
+										local sidePos = hrp.Position + sideOffset
+										local sideGround = not requireRealGround or workspace:Raycast(sidePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams) ~= nil
+										local sideBlocked = isBlockedAt(hrp.Position, rightVec * sign, width)
+										local fwdBlocked = isBlockedAt(sidePos, unit, 6)
+										if sideGround and not sideBlocked and not fwdBlocked then
+											bestSide = sidePos + unit * 6
+											chosenSign = sign
+											break
+										end
+									end
+									if bestSide then
 										break
 									end
 								end
@@ -3094,21 +3540,19 @@ task.spawn(function()
 								hum.Jump = true
 								hum:ChangeState(Enum.HumanoidStateType.Jumping)
 							end
-						elseif not grounded and now - lastJump >= 0.35 then
-							local velY = hrp.AssemblyLinearVelocity.Y
-							if hrp.Position.Y < target.Y - 2 and velY < -2 then
-								lastJump = now
-								hum.Jump = true
-								hum:ChangeState(Enum.HumanoidStateType.Jumping)
-							end
 						end
 					else
 						hum:MoveTo(moveTarget)
 					end
 				end
+			else
+				if airPad then
+					airPad.CanCollide = false
+				end
 			end
 			task.wait(0.02)
 		end
+		destroyAirPad()
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -3119,7 +3563,6 @@ task.spawn(function()
 	trialEvent.OnClientEvent:Connect(function(kind, data)
 		if kind == "Start" then
 			if type(data) == "table" and data.Mode == "Parkour" then
-				trialActive = false
 				parkourActive = true
 				parkourPhase = "Start"
 				parkourBoss = tostring(data.Boss or "White Tiger")
@@ -3127,12 +3570,7 @@ task.spawn(function()
 			else
 				parkourActive = false
 				parkourToken = parkourToken + 1
-				trialActive = type(data) == "table" and data.Mode ~= "Parkour"
-				trialPhase = "Start"
 			end
-			timingToken = timingToken + 1
-			clickToken = clickToken + 1
-			osuToken = osuToken + 1
 			return
 		end
 		if kind == "End" or kind == "Over" or kind == "Result" then
@@ -3140,13 +3578,6 @@ task.spawn(function()
 				parkourActive = false
 				parkourPhase = kind
 				parkourToken = parkourToken + 1
-			end
-			if kind == "End" or kind == "Over" then
-				trialActive = false
-				trialPhase = kind
-				timingToken = timingToken + 1
-				clickToken = clickToken + 1
-				osuToken = osuToken + 1
 			end
 			return
 		end
@@ -3157,77 +3588,6 @@ task.spawn(function()
 				local tok = parkourToken
 				local bName = parkourBoss
 				task.spawn(runParkour, bName, tok)
-			end
-			return
-		end
-		if not trialActive then
-			return
-		end
-		if kind == "Chain" and type(data) == "table" then
-			if not Config.AutoMiniGame then
-				return
-			end
-			local tok = osuToken
-			for _, v in ipairs(data) do
-				if type(v) == "table" and tonumber(v.Id) then
-					local delaySec = math.max(0, tonumber(v.At) or 0) + 0.05
-					local id = tonumber(v.Id)
-					task.delay(delaySec, function()
-						if trialActive and tok == osuToken and Config.AutoMiniGame then
-							pcall(function()
-								trialAction:FireServer("Osu", id)
-							end)
-						end
-					end)
-				end
-			end
-			return
-		end
-		if kind == "BlockResult" then
-			clickToken = clickToken + 1
-			return
-		end
-		if kind == "Phase" and type(data) == "table" then
-			local name = data.Name
-			trialPhase = tostring(name or "")
-			if name == "Timing" then
-				timingToken = timingToken + 1
-				local tok = timingToken
-				local need = tonumber(data.Hits) or 10
-				task.spawn(function()
-					for i = 1, need do
-						if not trialActive or tok ~= timingToken or trialPhase ~= "Timing" then
-							return
-						end
-						if Config.AutoMiniGame then
-							pcall(function()
-								trialAction:FireServer("Timing", { Hit = true, Index = i })
-							end)
-						end
-						task.wait(0.08)
-					end
-				end)
-			elseif name == "Block" then
-				clickToken = clickToken + 1
-				local tok = clickToken
-				local need = tonumber(data.Clicks) or 100
-				local cd = math.max(tonumber(data.Cooldown) or 0.1, 0.05)
-				local endAt = os.clock() + (tonumber(data.Time) or 15)
-				task.spawn(function()
-					local count = 0
-					while trialActive and tok == clickToken and trialPhase == "Block" and count < need and os.clock() < endAt do
-						if Config.AutoMiniGame then
-							count = count + 1
-							pcall(function()
-								trialAction:FireServer("Click")
-							end)
-						end
-						task.wait(cd)
-					end
-				end)
-			else
-				timingToken = timingToken + 1
-				clickToken = clickToken + 1
 			end
 		end
 	end)
