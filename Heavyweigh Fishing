@@ -43,6 +43,7 @@ local Config = {
 	BossMode = "Normal",
 	AutoBoss = false,
 	AutoSecretBoss = false,
+	AutoWhiteTigerTrial = false,
 	AutoCheckSacredBeast = false,
 	AutoCheckSacredBeastDelay = 1,
 	AutoSkill = false,
@@ -1179,11 +1180,14 @@ local IsBuyingSecretRod = false
 local BossState = {
 	enzoCooldownUntil = 0,
 	longDiaohaiCooldownUntil = 0,
+	whiteTigerCooldownUntil = 0,
+	invokingWhiteTiger = false,
 	currentTarget = nil,
 	lastActionTick = 0,
 	lastNotifyUntil = {
 		["Enzo"] = 0,
 		["Long Diaohai"] = 0,
+		["White Tiger"] = 0,
 	},
 	inFight = false,
 	activeTarget = nil,
@@ -1195,15 +1199,104 @@ local BossState = {
 	failCounts = {
 		["Enzo"] = 0,
 		["Long Diaohai"] = 0,
+		["White Tiger"] = 0,
 	},
 	phase2SetupUntil = 0,
 	lastIslandTeleportTick = 0,
+	lastMissingTigerNotify = 0,
 }
+
+function BossState.HasWhiteTigerItem()
+	local pData = PlayerData or (DataFolder and DataFolder:FindFirstChild(tostring(LocalPlayer.UserId)))
+	if not pData then
+		return true
+	end
+	local items = pData:FindFirstChild("Items")
+	if items then
+		local it = items:FindFirstChild("White Tiger Trial")
+		if it then
+			if it:IsA("ValueBase") then
+				if (tonumber(it.Value) or 0) > 0 then
+					return true
+				end
+			else
+				return true
+			end
+		end
+	end
+	local hotbar = pData:FindFirstChild("Hotbar")
+	if hotbar then
+		for _, child in ipairs(hotbar:GetChildren()) do
+			local matched = (child.Name == "White Tiger Trial")
+				or (child:IsA("ValueBase") and tostring(child.Value) == "White Tiger Trial")
+			if matched then
+				local qty = child:FindFirstChild("Quantity")
+				if not qty or (tonumber(qty.Value) or 0) > 0 then
+					return true
+				end
+			end
+		end
+	end
+	local inv = pData:FindFirstChild("Inventory")
+	if inv then
+		for _, child in ipairs(inv:GetChildren()) do
+			if string.find(string.lower(child.Name), "white tiger trial", 1, true) then
+				return true
+			end
+		end
+	end
+	if not items then
+		return true
+	end
+	return false
+end
+
+function BossState.NotifyMissingWhiteTiger(force)
+	if not Fluent or not Fluent.Notify then
+		return
+	end
+	local now = os.clock()
+	if not force and (now - (BossState.lastMissingTigerNotify or 0)) < 12 then
+		return
+	end
+	BossState.lastMissingTigerNotify = now
+	pcall(function()
+		Fluent:Notify({
+			Title = "White Tiger Trial",
+			Content = "You don't have the White Tiger Trial item!",
+			Duration = 3,
+		})
+	end)
+end
+
+function BossState.IsInTrial()
+	if LocalPlayer:GetAttribute("InTrial") == true then
+		return true
+	end
+	if workspace:FindFirstChild("TrialParkourLocal") or workspace:FindFirstChild("TrialLocal") then
+		return true
+	end
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	local tp = pg and pg:FindFirstChild("TrialParkour")
+	local tpMain = tp and tp:FindFirstChild("Main")
+	if tpMain and tpMain.Visible then
+		return true
+	end
+	local mg = MainGui or (pg and pg:FindFirstChild("MainGui"))
+	local umg = mg and mg:FindFirstChild("UltraMiniGame")
+	if umg and umg.Visible then
+		return true
+	end
+	return false
+end
 
 function BossState.IsBossFightVisual(char, isMinigame)
 	local now = os.clock()
 	if char and char:GetAttribute("Phase2") == true then
 		BossState.phase2SetupUntil = 0
+	end
+	if BossState.IsInTrial() then
+		return true
 	end
 	if isMinigame then
 		return true
@@ -1227,11 +1320,12 @@ function BossState.SyncFightState(char, isMinigame)
 	local now = os.clock()
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
+	local tigerOn = Config.AutoWhiteTigerTrial == true
 	local c = char or cachedChar or LocalPlayer.Character
 	local isFishingAttr = c and c:GetAttribute("Fishing") == true
 	local visualActive = BossState.IsBossFightVisual(c, isMinigame)
 
-	if not enzoOn and not longOn then
+	if not enzoOn and not longOn and not tigerOn then
 		BossState.pendingTarget = nil
 		BossState.pendingUntil = 0
 		if not visualActive and not isFishingAttr then
@@ -1244,21 +1338,32 @@ function BossState.SyncFightState(char, isMinigame)
 	if BossState.pendingTarget then
 		local pendingEnabled = (BossState.pendingTarget == "Enzo" and enzoOn)
 			or (BossState.pendingTarget == "Long Diaohai" and longOn)
+			or (BossState.pendingTarget == "White Tiger" and tigerOn)
 		if not pendingEnabled then
 			BossState.pendingTarget = nil
 			BossState.pendingUntil = 0
 		elseif now <= BossState.pendingUntil then
-			if not isFishingAttr then
-				BossState.sawNotFishing = true
+			if BossState.pendingTarget == "White Tiger" then
+				if BossState.IsInTrial() then
+					BossState.inFight = true
+					BossState.activeTarget = "White Tiger"
+					BossState.failCounts["White Tiger"] = 0
+					BossState.pendingTarget = nil
+					BossState.pendingUntil = 0
+				end
+			else
+				if not isFishingAttr then
+					BossState.sawNotFishing = true
+				end
+				if visualActive or (BossState.sawNotFishing and isFishingAttr) then
+					BossState.inFight = true
+					BossState.activeTarget = BossState.pendingTarget
+					BossState.failCounts[BossState.pendingTarget] = 0
+					BossState.pendingTarget = nil
+					BossState.pendingUntil = 0
+				end
 			end
-			if visualActive or (BossState.sawNotFishing and isFishingAttr) then
-				BossState.inFight = true
-				BossState.activeTarget = BossState.pendingTarget
-				BossState.failCounts[BossState.pendingTarget] = 0
-				BossState.pendingTarget = nil
-				BossState.pendingUntil = 0
-			end
-		else
+		elseif not (BossState.pendingTarget == "White Tiger" and BossState.invokingWhiteTiger) then
 			local timedOutTarget = BossState.pendingTarget
 			BossState.pendingTarget = nil
 			BossState.pendingUntil = 0
@@ -1270,22 +1375,29 @@ function BossState.SyncFightState(char, isMinigame)
 					BossState.enzoCooldownUntil = now + 10
 				elseif timedOutTarget == "Long Diaohai" and now >= BossState.longDiaohaiCooldownUntil then
 					BossState.longDiaohaiCooldownUntil = now + 10
+				elseif timedOutTarget == "White Tiger" and now >= BossState.whiteTigerCooldownUntil then
+					BossState.whiteTigerCooldownUntil = now + 10
 				end
 			end
 		end
 	end
 
 	if BossState.inFight and not visualActive and not isFishingAttr then
+		local prevTarget = BossState.activeTarget
 		BossState.inFight = false
 		BossState.activeTarget = nil
-		BossState.lastEndTick = now
+		BossState.lastEndTick = (prevTarget == "White Tiger") and (now + 1.0) or now
 	end
 end
 
 function BossState.IsPriorityActive(char, isMinigame)
+	if BossState.IsInTrial() then
+		return true
+	end
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
-	if not enzoOn and not longOn then
+	local tigerOn = Config.AutoWhiteTigerTrial == true
+	if not enzoOn and not longOn and not tigerOn then
 		return false
 	end
 	local now = os.clock()
@@ -1302,6 +1414,9 @@ function BossState.IsPriorityActive(char, isMinigame)
 		return true
 	end
 	if longOn and now >= BossState.longDiaohaiCooldownUntil then
+		return true
+	end
+	if tigerOn and BossState.HasWhiteTigerItem() and now >= BossState.whiteTigerCooldownUntil then
 		return true
 	end
 	return false
@@ -2911,8 +3026,10 @@ local function CheckBossCooldownText(text)
 		or (string.find(lower, "longdiaohai", 1, true) ~= nil)
 		or (string.find(lower, "diaohai", 1, true) ~= nil)
 		or (string.find(lower, "diao hai", 1, true) ~= nil)
+	local isWhiteTiger = (string.find(lower, "white tiger", 1, true) ~= nil)
+		or (string.find(lower, "whitetiger", 1, true) ~= nil)
 
-	if not isEnzo and not isLong then
+	if not isEnzo and not isLong and not isWhiteTiger then
 		return
 	end
 
@@ -2950,9 +3067,24 @@ local function CheckBossCooldownText(text)
 				if Config.AutoSecretBoss == true then
 					NotifyBossCooldown("Long Diaohai", sec, BossState.longDiaohaiCooldownUntil, false)
 				end
+			elseif isWhiteTiger then
+				BossState.whiteTigerCooldownUntil = now + sec
+				BossState.failCounts["White Tiger"] = 0
+				if BossState.pendingTarget == "White Tiger" then
+					BossState.pendingTarget = nil
+					BossState.pendingUntil = 0
+					BossState.lastActionTick = 0
+				end
+				if BossState.inFight and BossState.activeTarget == "White Tiger" and not BossState.IsInTrial() then
+					BossState.inFight = false
+					BossState.activeTarget = nil
+				end
+				if Config.AutoWhiteTigerTrial == true then
+					NotifyBossCooldown("White Tiger", sec, BossState.whiteTigerCooldownUntil, false)
+				end
 			end
 		end
-	elseif string.find(lower, "already being fought", 1, true) then
+	elseif string.find(lower, "already being fought", 1, true) or string.find(lower, "already in", 1, true) then
 		if isEnzo then
 			if now >= BossState.enzoCooldownUntil then
 				BossState.enzoCooldownUntil = now + 5
@@ -2973,6 +3105,36 @@ local function CheckBossCooldownText(text)
 				BossState.pendingUntil = 0
 				BossState.lastActionTick = 0
 			end
+		elseif isWhiteTiger then
+			if now >= BossState.whiteTigerCooldownUntil then
+				BossState.whiteTigerCooldownUntil = now + 5
+			end
+			BossState.failCounts["White Tiger"] = 0
+			if BossState.pendingTarget == "White Tiger" then
+				BossState.pendingTarget = nil
+				BossState.pendingUntil = 0
+				BossState.lastActionTick = 0
+			end
+		end
+	elseif isWhiteTiger and (
+		string.find(lower, "don't have", 1, true)
+		or string.find(lower, "do not have", 1, true)
+		or string.find(lower, "don't own", 1, true)
+		or string.find(lower, "missing", 1, true)
+		or string.find(lower, "need", 1, true)
+		or string.find(lower, "require", 1, true)
+	) then
+		if now >= BossState.whiteTigerCooldownUntil then
+			BossState.whiteTigerCooldownUntil = now + 15
+		end
+		BossState.failCounts["White Tiger"] = 0
+		if BossState.pendingTarget == "White Tiger" then
+			BossState.pendingTarget = nil
+			BossState.pendingUntil = 0
+			BossState.lastActionTick = 0
+		end
+		if Config.AutoWhiteTigerTrial == true then
+			BossState.NotifyMissingWhiteTiger(false)
 		end
 	end
 end
@@ -3054,9 +3216,23 @@ pcall(function()
 end)
 
 local function CheckBossStatusOnToggle(wantSecret)
-	local bossName = (wantSecret == true or wantSecret == "Long Diaohai") and "Long Diaohai" or "Enzo"
+	local bossName
+	local targetUntil
+	if wantSecret == "White Tiger" then
+		if not BossState.HasWhiteTigerItem() then
+			BossState.NotifyMissingWhiteTiger(true)
+			return
+		end
+		bossName = "White Tiger"
+		targetUntil = BossState.whiteTigerCooldownUntil
+	elseif wantSecret == true or wantSecret == "Long Diaohai" then
+		bossName = "Long Diaohai"
+		targetUntil = BossState.longDiaohaiCooldownUntil
+	else
+		bossName = "Enzo"
+		targetUntil = BossState.enzoCooldownUntil
+	end
 	local now = os.clock()
-	local targetUntil = (bossName == "Long Diaohai") and BossState.longDiaohaiCooldownUntil or BossState.enzoCooldownUntil
 	if now < targetUntil then
 		NotifyBossCooldown(bossName, math.max(1, targetUntil - now), targetUntil, true)
 	else
@@ -3163,13 +3339,14 @@ end
 
 local function StepAutoBoss(char, isMinigame)
 	local now = os.clock()
-	if isMinigame or BossState.inFight or BossState.IsBossFightVisual(char, isMinigame) then
+	if isMinigame or BossState.inFight or BossState.invokingWhiteTiger or BossState.IsBossFightVisual(char, isMinigame) then
 		return
 	end
 
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
-	if not enzoOn and not longOn then
+	local tigerOn = Config.AutoWhiteTigerTrial == true
+	if not enzoOn and not longOn and not tigerOn then
 		return
 	end
 
@@ -3190,9 +3367,10 @@ local function StepAutoBoss(char, isMinigame)
 
 	local enzoReady = enzoOn and (now >= BossState.enzoCooldownUntil)
 	local longReady = longOn and (now >= BossState.longDiaohaiCooldownUntil)
+	local tigerReady = tigerOn and BossState.HasWhiteTigerItem() and (now >= BossState.whiteTigerCooldownUntil)
 
 	if c:GetAttribute("Fishing") == true then
-		if enzoReady or longReady then
+		if enzoReady or longReady or tigerReady then
 			if c:GetAttribute("Type") ~= "Fishing Rod" then
 				pcall(function()
 					ToggleHotbar:InvokeServer("1")
@@ -3211,23 +3389,27 @@ local function StepAutoBoss(char, isMinigame)
 		return
 	end
 
+	local readyTargets = {}
+	if tigerReady then
+		table.insert(readyTargets, "White Tiger")
+	end
+	if enzoReady then
+		table.insert(readyTargets, "Enzo")
+	end
+	if longReady then
+		table.insert(readyTargets, "Long Diaohai")
+	end
+
 	local targetBoss = nil
-	if enzoOn and longOn then
-		if enzoReady and not longReady then
-			targetBoss = "Enzo"
-		elseif longReady and not enzoReady then
-			targetBoss = "Long Diaohai"
-		elseif enzoReady and longReady then
-			if BossState.currentTarget == "Long Diaohai" then
-				targetBoss = "Long Diaohai"
-			else
-				targetBoss = "Enzo"
-			end
+	if #readyTargets == 1 then
+		targetBoss = readyTargets[1]
+	elseif #readyTargets > 1 then
+		local curIdx = table.find(readyTargets, BossState.currentTarget)
+		if curIdx then
+			targetBoss = readyTargets[(curIdx % #readyTargets) + 1]
+		else
+			targetBoss = readyTargets[1]
 		end
-	elseif enzoOn and enzoReady then
-		targetBoss = "Enzo"
-	elseif longOn and longReady then
-		targetBoss = "Long Diaohai"
 	end
 
 	if not targetBoss then
@@ -3236,6 +3418,38 @@ local function StepAutoBoss(char, isMinigame)
 
 	BossState.currentTarget = targetBoss
 	BossState.lastActionTick = now
+
+	if targetBoss == "White Tiger" then
+		if Config.AutoWhiteTigerTrial ~= true or not BossState.HasWhiteTigerItem() or now < BossState.whiteTigerCooldownUntil or BossState.IsInTrial() then
+			return
+		end
+		BossState.pendingTarget = "White Tiger"
+		BossState.pendingUntil = now + 3.5
+		BossState.invokingWhiteTiger = true
+		task.spawn(function()
+			local ok, r1, r2, r3 = pcall(function()
+				local args = {
+					[1] = "White Tiger Trial",
+				}
+				return Events:WaitForChild("JoinTrial", 9e9):InvokeServer(unpack(args))
+			end)
+			BossState.invokingWhiteTiger = false
+			if ok then
+				for _, rv in ipairs({ r1, r2, r3 }) do
+					if type(rv) == "string" then
+						CheckBossCooldownText(rv)
+					elseif type(rv) == "table" then
+						for _, sub in pairs(rv) do
+							if type(sub) == "string" then
+								CheckBossCooldownText(sub)
+							end
+						end
+					end
+				end
+			end
+		end)
+		return
+	end
 
 	if c:GetAttribute("Type") ~= "Fishing Rod" then
 		pcall(function()
@@ -3316,7 +3530,7 @@ task.spawn(function()
 		end
 		local needPauseForGive = IsGivingEventFish
 			or (Config.AutoGiveEventFish and HasPendingEventFish and HasPendingEventFish())
-		if (needPauseForGive or IsCheckingSacredBeast or IsBuyingSecretRod) and not isMinigame then
+		if (needPauseForGive or IsCheckingSacredBeast or IsBuyingSecretRod or BossState.IsInTrial()) and not isMinigame then
 			activeCast = false
 		end
 		local activeSkill = Config.AutoSkill
@@ -8626,7 +8840,31 @@ end);
 					BossState.pendingTarget = nil
 					BossState.pendingUntil = 0
 				end
-				if not Config.AutoBoss and not BossState.IsBossFightVisual(cachedChar, FishingGui and FishingGui.Visible) then
+				if not Config.AutoBoss and not Config.AutoWhiteTigerTrial and not BossState.IsBossFightVisual(cachedChar, FishingGui and FishingGui.Visible) then
+					BossState.inFight = false
+					BossState.activeTarget = nil
+				end
+			end
+		end,
+	})
+
+	Tabs.Boss:AddToggle("AutoWhiteTigerTrialToggle", {
+		Title = "Auto Join Trial White Tiger",
+		Default = Config.AutoWhiteTigerTrial,
+		Callback = function(Value)
+			Config.AutoWhiteTigerTrial = Value
+			SaveConfig()
+			if Value then
+				task.spawn(function()
+					CheckBossStatusOnToggle("White Tiger")
+				end)
+			else
+				BossState.failCounts["White Tiger"] = 0
+				if BossState.pendingTarget == "White Tiger" then
+					BossState.pendingTarget = nil
+					BossState.pendingUntil = 0
+				end
+				if not Config.AutoBoss and not Config.AutoSecretBoss and not BossState.IsBossFightVisual(cachedChar, FishingGui and FishingGui.Visible) then
 					BossState.inFight = false
 					BossState.activeTarget = nil
 				end
