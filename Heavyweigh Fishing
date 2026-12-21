@@ -2209,19 +2209,61 @@ end
 
 local GuiService = game:GetService("GuiService")
 local getupvals = (debug and debug.getupvalues) or getupvalues
+local getgcFn = getgc or get_gc_objects
+local debugInfo = debug and debug.info
 local cachedTrialState = nil
 local cachedTrialInputFn = nil
+local fnTrialCameraStep = nil
+local fnTrialAlive = nil
+local fnTrialTimingClick = nil
+local fnTrialDoClick = nil
+local fnTrialCloseCircle = nil
+local fnTrialOnInput = nil
+local didScanTrialFuncs = false
 local lastTrialSessionScan = 0
+local lastGcTableScan = 0
 local ultraLastFrameT = 0
 local ultraFrameDt = 0.0167
+local exactTimingSpeed = 1.25
+local solvedT0 = nil
 local ultraTimingPrevT = 0
-local ultraTimingPrevX = 0
-local ultraTimingVel = 0
+local ultraTimingPrevX = -1
 local ultraTimingLastHit = 0
 local ultraTimingLastHb = -1
 local ultraBlockLastClick = 0
 local osuSeenAt = setmetatable({}, { __mode = "k" })
 local osuLastTry = setmetatable({}, { __mode = "k" })
+
+task.spawn(function()
+	local te = Events:FindFirstChild("TrialEvent") or Events:WaitForChild("TrialEvent")
+	if te then
+		te.OnClientEvent:Connect(function(kind, data)
+			if kind == "Phase" and type(data) == "table" and data.Name == "Timing" then
+				exactTimingSpeed = tonumber(data.BarSpeed) or 1.25
+				solvedT0 = nil
+				ultraTimingPrevT = 0
+				ultraTimingPrevX = -1
+			elseif kind == "Start" or kind == "End" or kind == "Over" then
+				solvedT0 = nil
+				ultraTimingPrevT = 0
+				ultraTimingPrevX = -1
+			end
+		end)
+	end
+end)
+
+local function IsTrialStateTable(t)
+	if type(t) ~= "table" then
+		return false
+	end
+	local ok, valid = pcall(function()
+		return not rawget(t, "Closed")
+			and type(rawget(t, "Circles")) == "table"
+			and type(rawget(t, "Hover")) == "table"
+			and rawget(t, "BossName") ~= nil
+	end)
+	return ok and valid == true
+end
 
 local function ExtractTrialStateFromFn(fn)
 	if type(fn) ~= "function" then
@@ -2231,16 +2273,16 @@ local function ExtractTrialStateFromFn(fn)
 		local ok, ups = pcall(getupvals, fn)
 		if ok and type(ups) == "table" then
 			for _, uv in pairs(ups) do
-				if type(uv) == "table" and not uv.Closed and type(uv.Circles) == "table" and type(uv.Hover) == "table" and uv.BossName ~= nil then
+				if IsTrialStateTable(uv) then
 					return uv
 				end
 			end
 		end
 	end
 	if getupval then
-		for i = 1, 8 do
+		for i = 1, 10 do
 			local ok, uv = pcall(getupval, fn, i)
-			if ok and type(uv) == "table" and not uv.Closed and type(uv.Circles) == "table" and type(uv.Hover) == "table" and uv.BossName ~= nil then
+			if ok and IsTrialStateTable(uv) then
 				return uv
 			end
 		end
@@ -2248,59 +2290,166 @@ local function ExtractTrialStateFromFn(fn)
 	return nil
 end
 
-local function GetTrialBossSession(now)
-	if cachedTrialState and not cachedTrialState.Closed then
-		return cachedTrialState, cachedTrialInputFn
+local function ScanTrialBossFunctions()
+	if not getgcFn or not debugInfo then
+		return
 	end
-	cachedTrialState = nil
-	cachedTrialInputFn = nil
-	if now - lastTrialSessionScan < 0.15 then
-		return nil, nil
+	local ok, list = pcall(getgcFn, false)
+	if not ok or type(list) ~= "table" then
+		return
 	end
-	lastTrialSessionScan = now
-	if not getconnections or not (getupval or getupvals) then
-		return nil, nil
-	end
-	local okConns, inputConns = pcall(getconnections, UserInputService.InputBegan)
-	if okConns and type(inputConns) == "table" then
-		for _, conn in pairs(inputConns) do
-			local okFn, fn = pcall(function()
-				return conn.Function
-			end)
-			if okFn and type(fn) == "function" then
-				local found = ExtractTrialStateFromFn(fn)
-				if found then
-					cachedTrialState = found
-					cachedTrialInputFn = fn
-					break
+	for i = 1, #list do
+		local v = list[i]
+		if type(v) == "function" then
+			local okInfo, src, name = pcall(debugInfo, v, "sn")
+			if okInfo and type(src) == "string" and string.find(src, "TrialBoss", 1, true) then
+				if name == "CameraStep" then
+					fnTrialCameraStep = v
+				elseif name == "Alive" then
+					fnTrialAlive = v
+				elseif name == "TimingClick" then
+					fnTrialTimingClick = v
+				elseif name == "DoClick" then
+					fnTrialDoClick = v
+				elseif name == "CloseCircle" then
+					fnTrialCloseCircle = v
+				elseif name == "OnInput" then
+					fnTrialOnInput = v
 				end
 			end
 		end
 	end
-	if not cachedTrialState then
-		local te = Events:FindFirstChild("TrialEvent")
-		if te then
-			local okTe, teConns = pcall(getconnections, te.OnClientEvent)
-			if okTe and type(teConns) == "table" then
-				for _, conn in pairs(teConns) do
-					local okFn, fn = pcall(function()
-						return conn.Function
-					end)
-					if okFn and type(fn) == "function" then
-						local found = ExtractTrialStateFromFn(fn)
-						if found then
-							cachedTrialState = found
-							break
+	if fnTrialTimingClick or fnTrialCameraStep or fnTrialOnInput then
+		didScanTrialFuncs = true
+	end
+end
+
+local function GetTrialBossSession(now)
+	if IsTrialStateTable(cachedTrialState) then
+		return cachedTrialState, cachedTrialInputFn
+	end
+	cachedTrialState = nil
+	cachedTrialInputFn = nil
+	if now - lastTrialSessionScan < 0.2 then
+		return nil, nil
+	end
+	lastTrialSessionScan = now
+
+	if not didScanTrialFuncs then
+		ScanTrialBossFunctions()
+	end
+
+	if fnTrialCameraStep then
+		cachedTrialState = ExtractTrialStateFromFn(fnTrialCameraStep)
+	end
+	if not cachedTrialState and fnTrialAlive then
+		cachedTrialState = ExtractTrialStateFromFn(fnTrialAlive)
+	end
+
+	if not cachedTrialState and getconnections and (getupval or getupvals) then
+		local okConns, inputConns = pcall(getconnections, UserInputService.InputBegan)
+		if okConns and type(inputConns) == "table" then
+			for _, conn in pairs(inputConns) do
+				local okFn, fn = pcall(function()
+					return conn.Function
+				end)
+				if okFn and type(fn) == "function" then
+					local found = ExtractTrialStateFromFn(fn)
+					if found then
+						cachedTrialState = found
+						cachedTrialInputFn = fn
+						break
+					end
+				end
+			end
+		end
+		if not cachedTrialState then
+			local te = Events:FindFirstChild("TrialEvent")
+			if te then
+				local okTe, teConns = pcall(getconnections, te.OnClientEvent)
+				if okTe and type(teConns) == "table" then
+					for _, conn in pairs(teConns) do
+						local okFn, fn = pcall(function()
+							return conn.Function
+						end)
+						if okFn and type(fn) == "function" then
+							local found = ExtractTrialStateFromFn(fn)
+							if found then
+								cachedTrialState = found
+								break
+							end
 						end
 					end
 				end
 			end
 		end
 	end
+
+	if not cachedTrialState and getgcFn and (now - lastGcTableScan) >= 1.5 then
+		lastGcTableScan = now
+		local okGc, gcList = pcall(getgcFn, true)
+		if okGc and type(gcList) == "table" then
+			for i = 1, #gcList do
+				local v = gcList[i]
+				if IsTrialStateTable(v) then
+					cachedTrialState = v
+					break
+				end
+				if type(v) == "function" and not didScanTrialFuncs and debugInfo then
+					local okInfo, src, name = pcall(debugInfo, v, "sn")
+					if okInfo and type(src) == "string" and string.find(src, "TrialBoss", 1, true) then
+						if name == "TimingClick" then
+							fnTrialTimingClick = v
+						elseif name == "DoClick" then
+							fnTrialDoClick = v
+						elseif name == "CloseCircle" then
+							fnTrialCloseCircle = v
+						elseif name == "OnInput" then
+							fnTrialOnInput = v
+						elseif name == "CameraStep" then
+							fnTrialCameraStep = v
+						end
+					end
+				end
+			end
+			if fnTrialTimingClick or fnTrialOnInput then
+				didScanTrialFuncs = true
+			end
+		end
+	end
+
 	return cachedTrialState, cachedTrialInputFn
 end
 
-local function SendTrialBossPress(inputFn)
+local function TriBarPosAt(t, t0, period, speed, travel, lo)
+	local dist = ((t - t0) % period) * speed
+	if travel < dist then
+		dist = 2 * travel - dist
+	end
+	return lo + dist
+end
+
+local function HasDirectTimingInvoke(trialState, inputFn)
+	return (trialState ~= nil and (type(fnTrialTimingClick) == "function" or type(fnTrialOnInput) == "function"))
+		or type(inputFn) == "function"
+end
+
+local function FireTimingPress(trialState, inputFn)
+	if trialState and type(fnTrialTimingClick) == "function" then
+		local ok = pcall(fnTrialTimingClick, trialState, false)
+		if ok then
+			return true
+		end
+	end
+	if trialState and type(fnTrialOnInput) == "function" then
+		local ok = pcall(fnTrialOnInput, trialState, {
+			UserInputType = Enum.UserInputType.MouseButton1,
+			KeyCode = Enum.KeyCode.Unknown,
+		}, false)
+		if ok then
+			return true
+		end
+	end
 	if type(inputFn) == "function" then
 		local ok = pcall(inputFn, {
 			UserInputType = Enum.UserInputType.MouseButton1,
@@ -2311,13 +2460,43 @@ local function SendTrialBossPress(inputFn)
 		end
 	end
 	pcall(function()
-		local cam = workspace.CurrentCamera
-		local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-		local cx = math.floor(vp.X * 0.5)
-		local cy = math.floor(vp.Y * 0.5)
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
 		task.delay(0.01, function()
-			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+		end)
+	end)
+	return false
+end
+
+local function FireBlockPress(trialState, inputFn)
+	if trialState and type(fnTrialDoClick) == "function" then
+		local ok = pcall(fnTrialDoClick, trialState)
+		if ok then
+			return true
+		end
+	end
+	if trialState and type(fnTrialOnInput) == "function" then
+		local ok = pcall(fnTrialOnInput, trialState, {
+			UserInputType = Enum.UserInputType.MouseButton1,
+			KeyCode = Enum.KeyCode.Unknown,
+		}, false)
+		if ok then
+			return true
+		end
+	end
+	if type(inputFn) == "function" then
+		local ok = pcall(inputFn, {
+			UserInputType = Enum.UserInputType.MouseButton1,
+			KeyCode = Enum.KeyCode.Unknown,
+		}, false)
+		if ok then
+			return true
+		end
+	end
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+		task.delay(0.01, function()
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
 		end)
 	end)
 	return false
@@ -2345,6 +2524,9 @@ local function ClickOsuButtonFallback(btn)
 end
 
 local function StepUltraMiniGame()
+	if not Config.AutoMiniGame then
+		return
+	end
 	if not UltraMiniGame or not UltraMiniGame.Parent then
 		if not MainGui or not MainGui.Parent then
 			local pg = LocalPlayer:FindFirstChild("PlayerGui")
@@ -2354,6 +2536,8 @@ local function StepUltraMiniGame()
 	end
 	if not UltraMiniGame or not UltraMiniGame.Visible then
 		ultraTimingPrevT = 0
+		ultraTimingPrevX = -1
+		solvedT0 = nil
 		ultraLastFrameT = 0
 		return
 	end
@@ -2361,8 +2545,8 @@ local function StepUltraMiniGame()
 	local now = os.clock()
 	if ultraLastFrameT > 0 then
 		local fdt = now - ultraLastFrameT
-		if fdt >= 0.005 and fdt <= 0.1 then
-			ultraFrameDt = ultraFrameDt * 0.7 + fdt * 0.3
+		if fdt >= 0.004 and fdt <= 0.1 then
+			ultraFrameDt = ultraFrameDt * 0.75 + fdt * 0.25
 		end
 	end
 	ultraLastFrameT = now
@@ -2371,12 +2555,13 @@ local function StepUltraMiniGame()
 
 	local ultraBar = UltraMiniGame:FindFirstChild("BossFightBar")
 	if ultraBar and ultraBar.Visible then
+		local isDirect = HasDirectTimingInvoke(trialState, trialInputFn)
 		if trialState and type(trialState.Timing) == "table" then
 			local tm = trialState.Timing
 			local hits = tonumber(tm.Hits) or 0
 			local need = tonumber(tm.Need) or 10
 			local lastClick = tonumber(tm.LastClick) or 0
-			if hits < need and (now - lastClick) >= 0.045 and (now - ultraTimingLastHit) >= 0.12 then
+			if hits < need and (now - lastClick) >= 0.04 and (now - ultraTimingLastHit) >= 0.07 then
 				local period = tonumber(tm.Period) or 0
 				local speed = tonumber(tm.Speed) or 0
 				local travel = tonumber(tm.Travel) or 0
@@ -2385,16 +2570,15 @@ local function StepUltraMiniGame()
 				local left = tonumber(tm.Left) or 0
 				local hbw = tonumber(tm.HitboxW) or 0.11
 				if period > 0 and speed > 0 then
-					local evalClock = (type(trialInputFn) == "function") and (now - 0.025) or (now + ultraFrameDt - 0.025)
-					local dist = ((evalClock - t0) % period) * speed
-					if travel < dist then
-						dist = 2 * travel - dist
-					end
-					local curX = lo + dist
-					local pad = hbw * 0.12
-					if curX >= (left - pad) and curX <= (left + hbw + pad) then
+					local evalClock = isDirect and (now - 0.025) or (now + ultraFrameDt - 0.025)
+					local curX = TriBarPosAt(evalClock, t0, period, speed, travel, lo)
+					local nextX = TriBarPosAt(evalClock + ultraFrameDt, t0, period, speed, travel, lo)
+					local center = left + hbw * 0.5
+					local distNow = math.abs(curX - center)
+					local distNext = math.abs(nextX - center)
+					if distNow <= (hbw * 0.46) and (distNow <= (hbw * 0.20) or distNow <= distNext) then
 						ultraTimingLastHit = now
-						SendTrialBossPress(trialInputFn)
+						FireTimingPress(trialState, trialInputFn)
 					end
 				end
 			end
@@ -2416,48 +2600,53 @@ local function StepUltraMiniGame()
 					local barCenter = bar.Position.X.Scale + barW * (0.5 - bar.AnchorPoint.X)
 					local hbW = hitbox.Size.X.Scale
 					local hbLeft = hitbox.Position.X.Scale - hbW * hitbox.AnchorPoint.X
-					if ultraTimingPrevT > 0 then
-						local dt = now - ultraTimingPrevT
-						local dx = barCenter - ultraTimingPrevX
-						if dt >= 0.008 and dt < 0.12 and math.abs(dx) > 0.0002 then
-							ultraTimingVel = math.clamp(dx / dt, -3.5, 3.5)
-							ultraTimingPrevT = now
-							ultraTimingPrevX = barCenter
-						elseif dt >= 0.12 then
-							ultraTimingVel = 0
-							ultraTimingPrevT = now
-							ultraTimingPrevX = barCenter
-						end
-					else
-						ultraTimingPrevT = now
-						ultraTimingPrevX = barCenter
-						ultraTimingVel = 0
-					end
 					local lo = barW * 0.5
 					local hi = 1 - barW * 0.5
-					local leadTime = math.clamp(0.038 - ultraFrameDt, 0.004, 0.024)
-					local shift = math.clamp(ultraTimingVel * leadTime, -hbW * 0.35, hbW * 0.35)
-					local evalX = barCenter - shift
-					if evalX < lo then
-						evalX = 2 * lo - evalX
-					elseif evalX > hi then
-						evalX = 2 * hi - evalX
+					local travel = math.max(hi - lo, 0.0001)
+					local speed = exactTimingSpeed > 0 and exactTimingSpeed or 1.25
+					local period = 2 * travel / speed
+					local lead = 1 / 60
+
+					if ultraTimingPrevT > 0 and math.abs(barCenter - ultraTimingPrevX) > 0.0003 and (now - ultraTimingPrevT) < 0.12 then
+						local d = math.clamp(barCenter - lo, 0, travel)
+						local t0A = (now + lead) - (d / speed)
+						local t0B = (now + lead) - ((2 * travel - d) / speed)
+						local predA = TriBarPosAt(ultraTimingPrevT + lead, t0A, period, speed, travel, lo)
+						local predB = TriBarPosAt(ultraTimingPrevT + lead, t0B, period, speed, travel, lo)
+						local errA = math.abs(predA - ultraTimingPrevX)
+						local errB = math.abs(predB - ultraTimingPrevX)
+						if math.min(errA, errB) < 0.025 then
+							solvedT0 = (errA <= errB) and t0A or t0B
+						end
 					end
-					local hbChanged = math.abs(hbLeft - ultraTimingLastHb) > 0.001
-					local canClick = (hbChanged and (now - ultraTimingLastHit) >= 0.12)
-						or ((now - ultraTimingLastHit) >= 0.32)
-					local barNearBox = barCenter >= (hbLeft - hbW * 0.12) and barCenter <= (hbLeft + hbW * 1.12)
-					local evalInBox = evalX >= (hbLeft - hbW * 0.04) and evalX <= (hbLeft + hbW * 1.04)
-					if canClick and barNearBox and evalInBox then
-						ultraTimingLastHit = now
-						ultraTimingLastHb = hbLeft
-						SendTrialBossPress(nil)
+					if math.abs(barCenter - ultraTimingPrevX) > 0.0001 or ultraTimingPrevT == 0 then
+						ultraTimingPrevT = now
+						ultraTimingPrevX = barCenter
+					end
+
+					if solvedT0 then
+						local evalClock = now + ultraFrameDt - 0.025
+						local curX = TriBarPosAt(evalClock, solvedT0, period, speed, travel, lo)
+						local nextX = TriBarPosAt(evalClock + ultraFrameDt, solvedT0, period, speed, travel, lo)
+						local center = hbLeft + hbW * 0.5
+						local distNow = math.abs(curX - center)
+						local distNext = math.abs(nextX - center)
+						local hbChanged = math.abs(hbLeft - ultraTimingLastHb) > 0.001
+						local canClick = (hbChanged and (now - ultraTimingLastHit) >= 0.08)
+							or ((now - ultraTimingLastHit) >= 0.25)
+						if canClick and distNow <= (hbW * 0.44) and (distNow <= (hbW * 0.18) or distNow <= distNext) then
+							ultraTimingLastHit = now
+							ultraTimingLastHb = hbLeft
+							FireTimingPress(nil, nil)
+						end
 					end
 				end
 			end
 		end
 	else
 		ultraTimingPrevT = 0
+		ultraTimingPrevX = -1
+		solvedT0 = nil
 	end
 
 	local ultraClick = UltraMiniGame:FindFirstChild("UltraClick")
@@ -2474,9 +2663,9 @@ local function StepUltraMiniGame()
 				local remainTime = endAt - now
 				local remainClicks = need - count
 				local safeCd = (remainTime > remainClicks * (cd + 0.006) + 0.4) and (cd + 0.004) or cd
-				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.8, 0.025) then
+				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.8, 0.02) then
 					ultraBlockLastClick = now
-					SendTrialBossPress(trialInputFn)
+					FireBlockPress(trialState, trialInputFn)
 				end
 			end
 		else
@@ -2484,7 +2673,7 @@ local function StepUltraMiniGame()
 			local chargeTxt = chargeLbl and tostring(chargeLbl.Text or "") or ""
 			if chargeTxt ~= "100%" and (now - ultraBlockLastClick) >= 0.035 then
 				ultraBlockLastClick = now
-				SendTrialBossPress(nil)
+				FireBlockPress(nil, nil)
 			end
 		end
 	end
@@ -2498,12 +2687,18 @@ local function StepUltraMiniGame()
 				local waitNeeded = math.clamp(life * 0.28, 0.06, 0.18)
 				if (now - born) >= waitNeeded and (now - (osuLastTry[c] or 0)) >= 0.06 then
 					osuLastTry[c] = now
-					TriggerGuiButton(c.Button)
-					if not c.Done and trialInputFn and not trialState.Timing and not trialState.Click then
+					if type(fnTrialCloseCircle) == "function" then
+						pcall(fnTrialCloseCircle, trialState, c, true)
+					end
+					if not c.Done then
+						TriggerGuiButton(c.Button)
+					end
+					if not c.Done and (fnTrialOnInput or trialInputFn) and not trialState.Timing and not trialState.Click then
 						if type(trialState.Hover) == "table" then
 							trialState.Hover[c] = true
 						end
-						pcall(trialInputFn, {
+						local targetFn = fnTrialOnInput or trialInputFn
+						pcall(targetFn, trialState, {
 							UserInputType = Enum.UserInputType.Keyboard,
 							KeyCode = Enum.KeyCode.E,
 						}, false)
@@ -2533,10 +2728,12 @@ local function StepUltraMiniGame()
 	end
 end
 
+	pcall(function()
+		RunService:UnbindFromRenderStep("StarCrowUltraMiniGame")
+	end)
+	RunService:BindToRenderStep("StarCrowUltraMiniGame", Enum.RenderPriority.Camera.Value + 2, StepUltraMiniGame)
+
 	local function StepFishingFrame(includeRhythm)
-		if includeRhythm and Config.AutoMiniGame then
-			StepUltraMiniGame()
-		end
 		if not FishingGui or not FishingGui.Visible then
 			return
 		end
