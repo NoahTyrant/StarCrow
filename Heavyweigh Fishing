@@ -2777,8 +2777,8 @@ local function StepUltraMiniGame()
 			if count < need and now <= endAt then
 				local remainTime = endAt - now
 				local remainClicks = need - count
-				local safeCd = (remainTime > remainClicks * (cd + 0.006) + 0.4) and (cd + 0.004) or cd
-				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.8, 0.02) then
+				local safeCd = (remainTime > remainClicks * (cd + 0.032) + 0.8) and (cd + 0.028) or cd
+				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.9, 0.04) then
 					ultraBlockLastClick = now
 					FireBlockPress(trialState, trialInputFn)
 				end
@@ -2786,7 +2786,7 @@ local function StepUltraMiniGame()
 		else
 			local chargeLbl = clickBtn:FindFirstChild("Charge")
 			local chargeTxt = chargeLbl and tostring(chargeLbl.Text or "") or ""
-			if chargeTxt ~= "100%" and (now - ultraBlockLastClick) >= 0.035 then
+			if chargeTxt ~= "100%" and (now - ultraBlockLastClick) >= 0.06 then
 				ultraBlockLastClick = now
 				FireBlockPress(nil, nil)
 			end
@@ -2799,7 +2799,7 @@ local function StepUltraMiniGame()
 			if type(c) == "table" and not c.Done and c.Button and c.Button.Parent then
 				local born = tonumber(c.Born) or 0
 				local life = tonumber(c.Life) or 0.8
-				local waitNeeded = math.clamp(life * 0.28, 0.06, 0.18)
+				local waitNeeded = math.clamp(life * 0.48, 0.14, 0.34)
 				if (now - born) >= waitNeeded and (now - (osuLastTry[c] or 0)) >= 0.06 then
 					osuLastTry[c] = now
 					if type(fnTrialCloseCircle) == "function" then
@@ -2832,7 +2832,7 @@ local function StepUltraMiniGame()
 					if not osuSeenAt[child] then
 						osuSeenAt[child] = now
 					end
-					local ready = (ring and ring.Size.X.Scale <= 1.65) or ((now - osuSeenAt[child]) >= 0.12)
+					local ready = (ring and ring.Size.X.Scale <= 1.35) or ((now - osuSeenAt[child]) >= 0.24)
 					if ready and (now - (osuLastTry[child] or 0)) >= 0.06 then
 						osuLastTry[child] = now
 						ClickOsuButtonFallback(child)
