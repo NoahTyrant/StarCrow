@@ -44,6 +44,7 @@ local Config = {
 	AutoBoss = false,
 	AutoSecretBoss = false,
 	AutoWhiteTigerTrial = false,
+	AutoWrathfulTrial = false,
 	AutoCheckSacredBeast = false,
 	AutoCheckSacredBeastDelay = 1,
 	AutoSkill = false,
@@ -1269,6 +1270,76 @@ function BossState.NotifyMissingWhiteTiger(force)
 	end)
 end
 
+function BossState.GetWrathfulTrialItem()
+	return "Wrathful Trial T1"
+end
+
+function BossState.HasWrathfulItem(itemName)
+	local targetName = itemName or BossState.GetWrathfulTrialItem()
+	local lowerTarget = string.lower(targetName)
+	local pData = PlayerData or (DataFolder and DataFolder:FindFirstChild(tostring(LocalPlayer.UserId)))
+	if not pData then
+		return true
+	end
+	local items = pData:FindFirstChild("Items")
+	if items then
+		local it = items:FindFirstChild(targetName)
+		if it then
+			if it:IsA("ValueBase") then
+				if (tonumber(it.Value) or 0) > 0 then
+					return true
+				end
+			else
+				return true
+			end
+		end
+	end
+	local hotbar = pData:FindFirstChild("Hotbar")
+	if hotbar then
+		for _, child in ipairs(hotbar:GetChildren()) do
+			local matched = (child.Name == targetName)
+				or (child:IsA("ValueBase") and tostring(child.Value) == targetName)
+			if matched then
+				local qty = child:FindFirstChild("Quantity")
+				if not qty or (tonumber(qty.Value) or 0) > 0 then
+					return true
+				end
+			end
+		end
+	end
+	local inv = pData:FindFirstChild("Inventory")
+	if inv then
+		for _, child in ipairs(inv:GetChildren()) do
+			if string.find(string.lower(child.Name), lowerTarget, 1, true) then
+				return true
+			end
+		end
+	end
+	if not items then
+		return true
+	end
+	return false
+end
+
+function BossState.NotifyMissingWrathful(force, itemName)
+	if not Fluent or not Fluent.Notify then
+		return
+	end
+	local now = os.clock()
+	if not force and (now - (BossState.lastMissingWrathfulNotify or 0)) < 12 then
+		return
+	end
+	BossState.lastMissingWrathfulNotify = now
+	local targetName = itemName or BossState.GetWrathfulTrialItem()
+	pcall(function()
+		Fluent:Notify({
+			Title = targetName,
+			Content = "You don't have the " .. targetName .. " item!",
+			Duration = 3,
+		})
+	end)
+end
+
 function BossState.IsInTrial()
 	if LocalPlayer:GetAttribute("InTrial") == true then
 		return true
@@ -1321,11 +1392,12 @@ function BossState.SyncFightState(char, isMinigame)
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
 	local tigerOn = Config.AutoWhiteTigerTrial == true
+	local wrathfulOn = Config.AutoWrathfulTrial == true
 	local c = char or cachedChar or LocalPlayer.Character
 	local isFishingAttr = c and c:GetAttribute("Fishing") == true
 	local visualActive = BossState.IsBossFightVisual(c, isMinigame)
 
-	if not enzoOn and not longOn and not tigerOn then
+	if not enzoOn and not longOn and not tigerOn and not wrathfulOn then
 		BossState.pendingTarget = nil
 		BossState.pendingUntil = 0
 		if not visualActive and not isFishingAttr then
@@ -1339,15 +1411,16 @@ function BossState.SyncFightState(char, isMinigame)
 		local pendingEnabled = (BossState.pendingTarget == "Enzo" and enzoOn)
 			or (BossState.pendingTarget == "Long Diaohai" and longOn)
 			or (BossState.pendingTarget == "White Tiger" and tigerOn)
+			or (BossState.pendingTarget == "Wrathful Vajra" and wrathfulOn)
 		if not pendingEnabled then
 			BossState.pendingTarget = nil
 			BossState.pendingUntil = 0
 		elseif now <= BossState.pendingUntil then
-			if BossState.pendingTarget == "White Tiger" then
+			if BossState.pendingTarget == "White Tiger" or BossState.pendingTarget == "Wrathful Vajra" then
 				if BossState.IsInTrial() then
 					BossState.inFight = true
-					BossState.activeTarget = "White Tiger"
-					BossState.failCounts["White Tiger"] = 0
+					BossState.activeTarget = BossState.pendingTarget
+					BossState.failCounts[BossState.pendingTarget] = 0
 					BossState.pendingTarget = nil
 					BossState.pendingUntil = 0
 				end
@@ -1363,7 +1436,7 @@ function BossState.SyncFightState(char, isMinigame)
 					BossState.pendingUntil = 0
 				end
 			end
-		elseif not (BossState.pendingTarget == "White Tiger" and BossState.invokingWhiteTiger) then
+		elseif not ((BossState.pendingTarget == "White Tiger" and BossState.invokingWhiteTiger) or (BossState.pendingTarget == "Wrathful Vajra" and BossState.invokingWrathful)) then
 			local timedOutTarget = BossState.pendingTarget
 			BossState.pendingTarget = nil
 			BossState.pendingUntil = 0
@@ -1386,7 +1459,7 @@ function BossState.SyncFightState(char, isMinigame)
 		local prevTarget = BossState.activeTarget
 		BossState.inFight = false
 		BossState.activeTarget = nil
-		BossState.lastEndTick = (prevTarget == "White Tiger") and (now + 1.0) or now
+		BossState.lastEndTick = (prevTarget == "White Tiger" or prevTarget == "Wrathful Vajra") and (now + 1.0) or now
 	end
 end
 
@@ -1397,7 +1470,8 @@ function BossState.IsPriorityActive(char, isMinigame)
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
 	local tigerOn = Config.AutoWhiteTigerTrial == true
-	if not enzoOn and not longOn and not tigerOn then
+	local wrathfulOn = Config.AutoWrathfulTrial == true
+	if not enzoOn and not longOn and not tigerOn and not wrathfulOn then
 		return false
 	end
 	local now = os.clock()
@@ -1408,6 +1482,9 @@ function BossState.IsPriorityActive(char, isMinigame)
 		return true
 	end
 	if BossState.lastEndTick > 0 and (now - BossState.lastEndTick) < 0.35 then
+		return true
+	end
+	if wrathfulOn and BossState.HasWrathfulItem() then
 		return true
 	end
 	if enzoOn and now >= BossState.enzoCooldownUntil then
@@ -3339,14 +3416,15 @@ end
 
 local function StepAutoBoss(char, isMinigame)
 	local now = os.clock()
-	if isMinigame or BossState.inFight or BossState.invokingWhiteTiger or BossState.IsBossFightVisual(char, isMinigame) then
+	if isMinigame or BossState.inFight or BossState.invokingWhiteTiger or BossState.invokingWrathful or BossState.IsInTrial() or BossState.IsBossFightVisual(char, isMinigame) then
 		return
 	end
 
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
 	local tigerOn = Config.AutoWhiteTigerTrial == true
-	if not enzoOn and not longOn and not tigerOn then
+	local wrathfulOn = Config.AutoWrathfulTrial == true
+	if not enzoOn and not longOn and not tigerOn and not wrathfulOn then
 		return
 	end
 
@@ -3368,6 +3446,7 @@ local function StepAutoBoss(char, isMinigame)
 	local enzoReady = enzoOn and (now >= BossState.enzoCooldownUntil)
 	local longReady = longOn and (now >= BossState.longDiaohaiCooldownUntil)
 	local tigerReady = tigerOn and BossState.HasWhiteTigerItem() and (now >= BossState.whiteTigerCooldownUntil)
+	local wrathfulReady = wrathfulOn and BossState.HasWrathfulItem() and not BossState.IsInTrial()
 
 	if c:GetAttribute("Fishing") == true then
 		if enzoReady or longReady then
@@ -3392,6 +3471,9 @@ local function StepAutoBoss(char, isMinigame)
 	local readyTargets = {}
 	if tigerReady then
 		table.insert(readyTargets, "White Tiger")
+	end
+	if wrathfulReady then
+		table.insert(readyTargets, "Wrathful Vajra")
 	end
 	if enzoReady then
 		table.insert(readyTargets, "Enzo")
@@ -3418,6 +3500,40 @@ local function StepAutoBoss(char, isMinigame)
 
 	BossState.currentTarget = targetBoss
 	BossState.lastActionTick = now
+
+	if targetBoss == "Wrathful Vajra" then
+		local wrathfulItem = BossState.GetWrathfulTrialItem()
+		if Config.AutoWrathfulTrial ~= true or BossState.IsInTrial() or c:GetAttribute("Fishing") == true or isMinigame then
+			return
+		end
+		if not BossState.HasWrathfulItem(wrathfulItem) then
+			BossState.NotifyMissingWrathful(false, wrathfulItem)
+			return
+		end
+		BossState.pendingTarget = "Wrathful Vajra"
+		BossState.pendingUntil = now + 3.5
+		BossState.invokingWrathful = true
+		task.spawn(function()
+			local ok, r1, r2, r3 = pcall(function()
+				local args = {
+					[1] = wrathfulItem,
+				}
+				return Events:WaitForChild("JoinTrial", 9e9):InvokeServer(unpack(args))
+			end)
+			BossState.invokingWrathful = false
+			if ok then
+				for _, rv in ipairs({ r1, r2, r3 }) do
+					if type(rv) == "string" then
+						local low = string.lower(rv)
+						if string.find(low, "need", 1, true) or string.find(low, "don't have", 1, true) or string.find(low, "not enough", 1, true) or string.find(low, "missing", 1, true) then
+							BossState.NotifyMissingWrathful(false, wrathfulItem)
+						end
+					end
+				end
+			end
+		end)
+		return
+	end
 
 	if targetBoss == "White Tiger" then
 		if Config.AutoWhiteTigerTrial ~= true or not BossState.HasWhiteTigerItem() or now < BossState.whiteTigerCooldownUntil or BossState.IsInTrial() or c:GetAttribute("Fishing") == true or isMinigame then
@@ -8906,6 +9022,30 @@ end);
 					BossState.pendingUntil = 0
 				end
 				if not Config.AutoBoss and not Config.AutoSecretBoss and not BossState.IsBossFightVisual(cachedChar, FishingGui and FishingGui.Visible) then
+					BossState.inFight = false
+					BossState.activeTarget = nil
+				end
+			end
+		end,
+	})
+
+	Tabs.Boss:AddToggle("AutoWrathfulTrialToggle", {
+		Title = "Auto Join Trial Wrathful Vajra",
+		Default = Config.AutoWrathfulTrial,
+		Callback = function(Value)
+			Config.AutoWrathfulTrial = Value
+			SaveConfig()
+			if Value then
+				if not BossState.HasWrathfulItem() then
+					BossState.NotifyMissingWrathful(true)
+				end
+			else
+				BossState.failCounts["Wrathful Vajra"] = 0
+				if BossState.pendingTarget == "Wrathful Vajra" then
+					BossState.pendingTarget = nil
+					BossState.pendingUntil = 0
+				end
+				if not Config.AutoBoss and not Config.AutoSecretBoss and not Config.AutoWhiteTigerTrial and not BossState.IsBossFightVisual(cachedChar, FishingGui and FishingGui.Visible) then
 					BossState.inFight = false
 					BossState.activeTarget = nil
 				end
