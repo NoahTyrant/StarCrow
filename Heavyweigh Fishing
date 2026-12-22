@@ -79,11 +79,6 @@ local Config = {
 	InfJumpEnabled = false,
 	FlyEnabled = false,
 	FlySpeed = 2,
-	FlyKeybind = "F",
-	FlyKeybindEnabled = true,
-	NoclipKeybind = "J",
-	NoclipKeybindEnabled = true,
-	DisableAllKeybinds = false,
 	SavedPos = false,
 	AutoTPPos = false,
 	AutoFarmIsland = false,
@@ -285,7 +280,7 @@ local IslandFarmPositions = {
 	["Frost Isle"] = CFrame.new(-1348.71, 9.28, -1446.51, -1.00, -0.00, -0.03, -0.00, 1.00, 0.00, 0.03, 0.00, -1.00),
 	["Coconut Isle"] = CFrame.new(1431.00, 9.28, -1430.22, -0.17, 0.00, 0.98, -0.00, 1.00, -0.00, -0.98, -0.00, -0.17),
 	["Amber Isle"] = CFrame.new(1122.07, 9.28, 1414.54, 0.03, -0.00, 1.00, -0.00, 1.00, 0.00, -1.00, -0.00, 0.03),
-	["Battlefield Isle"] = CFrame.new(1706.70, 6.56, 68.73, 0.86, -0.00, -0.52, 0.00, 1.00, -0.00, 0.52, 0.00, 0.86),
+	["Battlefield Isle"] = CFrame.new(1244.75, 19.56, 35.37, 0.06, -0.00, 1.00, -0.00, 1.00, 0.00, -1.00, -0.00, 0.06),
 	["Mistpeak Isle"] = CFrame.new(2549.02, 9.28, -80.77, -0.03, 0.00, 1.00, 0.00, 1.00, -0.00, -1.00, 0.00, -0.03),
 	["World Angler Isle"] = CFrame.new(
 		-2345.67,
@@ -1515,9 +1510,17 @@ local function StepAutoTPPos(char)
 	end
 	local c = char or cachedChar or LocalPlayer.Character
 	local hrp = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-	if hrp and (hrp.Position - targetCF.Position).Magnitude > 5 then
-		hrp.CFrame = targetCF
-		BossState.lastIslandTeleportTick = os.clock()
+	if hrp then
+		local dist = (hrp.Position - targetCF.Position).Magnitude
+		local curLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+		local tgtLook = Vector3.new(targetCF.LookVector.X, 0, targetCF.LookVector.Z)
+		local wrongFacing = curLook.Magnitude > 0.01 and tgtLook.Magnitude > 0.01 and curLook.Unit:Dot(tgtLook.Unit) < 0.96
+		if dist > 5 then
+			hrp.CFrame = targetCF
+			BossState.lastIslandTeleportTick = os.clock()
+		elseif wrongFacing then
+			hrp.CFrame = targetCF
+		end
 	end
 end
 
@@ -1534,9 +1537,17 @@ local function StepAutoFarmIsland(char)
 	end
 	local c = char or cachedChar or LocalPlayer.Character
 	local hrp = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-	if hrp and (hrp.Position - targetCF.Position).Magnitude > 5 then
-		hrp.CFrame = targetCF
-		BossState.lastIslandTeleportTick = os.clock()
+	if hrp then
+		local dist = (hrp.Position - targetCF.Position).Magnitude
+		local curLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+		local tgtLook = Vector3.new(targetCF.LookVector.X, 0, targetCF.LookVector.Z)
+		local wrongFacing = curLook.Magnitude > 0.01 and tgtLook.Magnitude > 0.01 and curLook.Unit:Dot(tgtLook.Unit) < 0.96
+		if dist > 5 then
+			hrp.CFrame = targetCF
+			BossState.lastIslandTeleportTick = os.clock()
+		elseif wrongFacing then
+			hrp.CFrame = targetCF
+		end
 	end
 end
 
@@ -1817,7 +1828,11 @@ local function StepAutoFarmMaterialBait(char)
 
 	local targetCF = IslandFarmPositions[islandName] or GetIslandFarmCFrame(islandName)
 	if targetCF then
-		if (hrp.Position - targetCF.Position).Magnitude > 5 then
+		local dist = (hrp.Position - targetCF.Position).Magnitude
+		local curLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+		local tgtLook = Vector3.new(targetCF.LookVector.X, 0, targetCF.LookVector.Z)
+		local wrongFacing = curLook.Magnitude > 0.01 and tgtLook.Magnitude > 0.01 and curLook.Unit:Dot(tgtLook.Unit) < 0.96
+		if dist > 5 then
 			isMaterialFarmCastingAllowed = false
 			if c:GetAttribute("Fishing") then
 				pcall(function()
@@ -1827,6 +1842,9 @@ local function StepAutoFarmMaterialBait(char)
 			end
 			hrp.CFrame = targetCF
 		else
+			if wrongFacing then
+				hrp.CFrame = targetCF
+			end
 			isMaterialFarmCastingAllowed = true
 		end
 	else
@@ -3818,7 +3836,73 @@ task.spawn(function()
 	local parkourPhase = ""
 	local parkourBoss = ""
 	local parkourToken = 0
-	local function getParkourPath(bossName)
+	local startCheckPos = nil
+	local startCheckFloorY = nil
+	local getParkourPath
+	local function getParkourStartPos(bossName)
+		local tb = workspace:FindFirstChild("TrialBoss")
+		local folder = tb and tb:FindFirstChild(bossName)
+		if folder then
+			for _, child in ipairs(folder:GetChildren()) do
+				if child:IsA("BasePart") then
+					local lower = string.lower(child.Name)
+					if lower == "start" or lower == "spawn" or lower == "startpoint" or lower == "checkpoint" or lower == "checkpoint1" then
+						return child.Position + Vector3.new(0, child.Size.Y * 0.5 + 3, 0), child.Position.Y + child.Size.Y * 0.5
+					end
+				end
+			end
+		end
+		local path = getParkourPath(bossName)
+		if path and path[1] then
+			local wp = path[1]
+			return Vector3.new(wp.Pos.X, math.max(wp.FloorY + 3.5, wp.Pos.Y), wp.Pos.Z), wp.FloorY
+		end
+		return nil, nil
+	end
+	local function watchParkourStart(tok, bossName)
+		local lastTp = 0
+		while parkourActive and tok == parkourToken and parkourPhase ~= "Run" do
+			if Config.AutoMiniGame then
+				if not startCheckPos then
+					local sp, sf = getParkourStartPos(bossName)
+					if sp and sf then
+						startCheckPos = sp
+						startCheckFloorY = sf
+					end
+				end
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if char and hrp and hum and hum.Health > 0 then
+					local footOffset = (hum.RigType == Enum.HumanoidRigType.R6) and (hrp.Size.Y * 0.5 + 2) or (hum.HipHeight + hrp.Size.Y * 0.5)
+					if hum.FloorMaterial ~= Enum.Material.Air then
+						local curFloorY = hrp.Position.Y - footOffset
+						if not startCheckPos then
+							startCheckPos = hrp.Position
+							startCheckFloorY = curFloorY
+						elseif (hrp.Position - startCheckPos).Magnitude <= 25 and curFloorY >= startCheckFloorY - 2 then
+							startCheckPos = hrp.Position
+							startCheckFloorY = curFloorY
+						end
+					end
+					local now = os.clock()
+					if startCheckPos and startCheckFloorY and hrp.Position.Y < startCheckFloorY - 8 and now - lastTp >= 0.25 then
+						lastTp = now
+						local safePos = Vector3.new(startCheckPos.X, math.max(startCheckPos.Y, startCheckFloorY + footOffset) + 1.5, startCheckPos.Z)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						hrp.CFrame = CFrame.new(safePos)
+						hum.Sit = false
+						hum.PlatformStand = false
+						hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+						hum:ChangeState(Enum.HumanoidStateType.Running)
+					end
+				end
+			end
+			task.wait(0.05)
+		end
+	end
+	getParkourPath = function(bossName)
 		local tb = workspace:FindFirstChild("TrialBoss")
 		local folder = tb and tb:FindFirstChild(bossName)
 		local pathFolder = folder and folder:FindFirstChild("Path")
@@ -3871,12 +3955,14 @@ task.spawn(function()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 		local idx = 1
 		local lastJump = 0
+		local lastFallTp = 0
 		local steerSign = 0
 		local steerUntil = 0
 		local airPad = nil
 		local padConn = nil
-		local startPos = nil
-		local startFloorY = nil
+		local startPos = startCheckPos
+		local startFloorY = startCheckFloorY
+		local checkpointPos = startCheckPos
 		local airRatchetY = nil
 		local lastRatchetIdx = 1
 		local function destroyAirPad()
@@ -3928,6 +4014,7 @@ task.spawn(function()
 			if not startPos then
 				startPos = hrp.Position
 				startFloorY = footY
+				checkpointPos = startPos
 			end
 			local curIdx = math.clamp(idx, 1, #path)
 			if curIdx ~= lastRatchetIdx then
@@ -3986,14 +4073,45 @@ task.spawn(function()
 					end
 					rayParams.FilterDescendantsInstances = exclude
 					updateAirPad()
+					local footOffset = (hum.RigType == Enum.HumanoidRigType.R6) and (hrp.Size.Y * 0.5 + 2) or (hum.HipHeight + hrp.Size.Y * 0.5)
+					if not startPos then
+						startPos = hrp.Position
+						startFloorY = hrp.Position.Y - footOffset
+						checkpointPos = startPos
+					end
 					while idx < #path do
 						local p = path[idx].Pos
 						local flat = Vector3.new(p.X - hrp.Position.X, 0, p.Z - hrp.Position.Z).Magnitude
 						if flat <= 4.5 and math.abs(p.Y - hrp.Position.Y) <= 10 then
+							checkpointPos = Vector3.new(p.X, math.max(path[idx].FloorY + 3.5, p.Y), p.Z)
 							idx = idx + 1
 						else
 							break
 						end
+					end
+					local curIdx = math.clamp(idx, 1, #path)
+					local f0 = curIdx > 1 and path[curIdx - 1].FloorY or startFloorY
+					local f1 = path[curIdx].FloorY
+					local minFloorY = math.min(f0, f1)
+					local now = os.clock()
+					if checkpointPos and hrp.Position.Y < minFloorY - 8 and now - lastFallTp >= 0.25 then
+						lastFallTp = now
+						steerUntil = 0
+						steerSign = 0
+						local safePos = checkpointPos + Vector3.new(0, 1.5, 0)
+						local nextPos = path[curIdx].Pos
+						local lookTarget = Vector3.new(nextPos.X, safePos.Y, nextPos.Z)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						if (lookTarget - safePos).Magnitude > 0.5 then
+							hrp.CFrame = CFrame.lookAt(safePos, lookTarget)
+						else
+							hrp.CFrame = CFrame.new(safePos)
+						end
+						hum.Sit = false
+						hum.PlatformStand = false
+						hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+						hum:ChangeState(Enum.HumanoidStateType.Running)
 					end
 					local target = path[idx].Pos
 					local moveTarget = target
@@ -4002,7 +4120,6 @@ task.spawn(function()
 					if flatDist > 0.4 then
 						local unit = dir.Unit
 						local rightVec = Vector3.new(-unit.Z, 0, unit.X)
-						local now = os.clock()
 						local function isBlockedAt(origin, castDir, dist)
 							local h1 = workspace:Raycast(origin - Vector3.new(0, 1.5, 0), castDir * dist, rayParams)
 							if h1 and h1.Instance.CanCollide then
@@ -4105,9 +4222,16 @@ task.spawn(function()
 				parkourActive = true
 				parkourPhase = "Start"
 				parkourBoss = tostring(data.Boss or "White Tiger")
+				startCheckPos = nil
+				startCheckFloorY = nil
 				parkourToken = parkourToken + 1
+				local tok = parkourToken
+				local bName = parkourBoss
+				task.spawn(watchParkourStart, tok, bName)
 			else
 				parkourActive = false
+				startCheckPos = nil
+				startCheckFloorY = nil
 				parkourToken = parkourToken + 1
 			end
 			return
@@ -11419,89 +11543,6 @@ end);
 			end)
 		end,
 	})
-
-	Tabs.Settings:AddSection("Keybinds")
-
-	Tabs.Settings:AddToggle("DisableAllKeybindsToggle", {
-		Title = "Disable Keybinds",
-		Default = Config.DisableAllKeybinds or false,
-		Callback = function(Value)
-			Config.DisableAllKeybinds = Value
-			SaveConfig()
-		end,
-	})
-
-	local function getFlyKey()
-		local k = Config.FlyKeybind or "F"
-		if typeof(k) == "EnumItem" then
-			return k
-		end
-		local name = tostring(k):gsub("Enum%.KeyCode%.", "")
-		return Enum.KeyCode[name] or Enum.KeyCode.F
-	end
-
-	Tabs.Settings:AddKeybind("FlyKeybind", {
-		Title = "Fly Keybind",
-		Mode = "Toggle",
-		Default = Config.FlyKeybind or "F",
-		Callback = function()
-			if not Config.DisableAllKeybinds and Config.FlyKeybindEnabled ~= false then
-				toggleFly()
-			end
-		end,
-		ChangedCallback = function(NewKey)
-			local keyCode = typeof(NewKey) == "EnumItem" and NewKey
-				or Enum.KeyCode[tostring(NewKey):gsub("Enum%.KeyCode%.", "")]
-			if keyCode then
-				Config.FlyKeybind = keyCode.Name
-				SaveConfig()
-			end
-		end,
-	})
-
-	local function getNoclipKey()
-		local k = Config.NoclipKeybind or "J"
-		if typeof(k) == "EnumItem" then
-			return k
-		end
-		local name = tostring(k):gsub("Enum%.KeyCode%.", "")
-		return Enum.KeyCode[name] or Enum.KeyCode.J
-	end
-
-	Tabs.Settings:AddKeybind("NoclipKeybind", {
-		Title = "Noclip Keybind",
-		Mode = "Toggle",
-		Default = Config.NoclipKeybind or "J",
-		Callback = function()
-			if not Config.DisableAllKeybinds and Config.NoclipKeybindEnabled ~= false then
-				toggleNoclip()
-			end
-		end,
-		ChangedCallback = function(NewKey)
-			local keyCode = typeof(NewKey) == "EnumItem" and NewKey
-				or Enum.KeyCode[tostring(NewKey):gsub("Enum%.KeyCode%.", "")]
-			if keyCode then
-				Config.NoclipKeybind = keyCode.Name
-				SaveConfig()
-			end
-		end,
-	})
-
-	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if Config.DisableAllKeybinds then
-			return
-		end
-		if UserInputService:GetFocusedTextBox() then
-			return
-		end
-		if input.UserInputType == Enum.UserInputType.Keyboard then
-			if Config.FlyKeybindEnabled ~= false and input.KeyCode == getFlyKey() then
-				toggleFly()
-			elseif Config.NoclipKeybindEnabled ~= false and input.KeyCode == getNoclipKey() then
-				toggleNoclip()
-			end
-		end
-	end)
 
 	do
 		local hasQueuedTeleport = false
