@@ -1270,20 +1270,18 @@ function BossState.NotifyMissingWhiteTiger(force)
 	end)
 end
 
-function BossState.GetWrathfulTrialItem()
-	return "Wrathful Trial T1"
-end
-
 function BossState.HasWrathfulItem(itemName)
-	local targetName = itemName or BossState.GetWrathfulTrialItem()
-	local lowerTarget = string.lower(targetName)
+	if not itemName then
+		return BossState.GetWrathfulTrialItem() ~= nil
+	end
+	local lowerTarget = string.lower(itemName)
 	local pData = PlayerData or (DataFolder and DataFolder:FindFirstChild(tostring(LocalPlayer.UserId)))
 	if not pData then
-		return true
+		return false
 	end
 	local items = pData:FindFirstChild("Items")
 	if items then
-		local it = items:FindFirstChild(targetName)
+		local it = items:FindFirstChild(itemName)
 		if it then
 			if it:IsA("ValueBase") then
 				if (tonumber(it.Value) or 0) > 0 then
@@ -1297,8 +1295,8 @@ function BossState.HasWrathfulItem(itemName)
 	local hotbar = pData:FindFirstChild("Hotbar")
 	if hotbar then
 		for _, child in ipairs(hotbar:GetChildren()) do
-			local matched = (child.Name == targetName)
-				or (child:IsA("ValueBase") and tostring(child.Value) == targetName)
+			local matched = (child.Name == itemName)
+				or (child:IsA("ValueBase") and tostring(child.Value) == itemName)
 			if matched then
 				local qty = child:FindFirstChild("Quantity")
 				if not qty or (tonumber(qty.Value) or 0) > 0 then
@@ -1315,13 +1313,19 @@ function BossState.HasWrathfulItem(itemName)
 			end
 		end
 	end
-	if not items then
-		return true
-	end
 	return false
 end
 
-function BossState.NotifyMissingWrathful(force, itemName)
+function BossState.GetWrathfulTrialItem()
+	for _, tierName in ipairs({ "Wrathful Trial T3", "Wrathful Trial T2", "Wrathful Trial T1" }) do
+		if BossState.HasWrathfulItem(tierName) then
+			return tierName
+		end
+	end
+	return nil
+end
+
+function BossState.NotifyMissingWrathful(force)
 	if not Fluent or not Fluent.Notify then
 		return
 	end
@@ -1330,11 +1334,10 @@ function BossState.NotifyMissingWrathful(force, itemName)
 		return
 	end
 	BossState.lastMissingWrathfulNotify = now
-	local targetName = itemName or BossState.GetWrathfulTrialItem()
 	pcall(function()
 		Fluent:Notify({
-			Title = targetName,
-			Content = "You don't have the " .. targetName .. " item!",
+			Title = "Wrathful Trial",
+			Content = "You don't have any Wrathful Trial item!",
 			Duration = 3,
 		})
 	end)
@@ -3506,13 +3509,22 @@ local function StepAutoBoss(char, isMinigame)
 		if Config.AutoWrathfulTrial ~= true or BossState.IsInTrial() or c:GetAttribute("Fishing") == true or isMinigame then
 			return
 		end
-		if not BossState.HasWrathfulItem(wrathfulItem) then
-			BossState.NotifyMissingWrathful(false, wrathfulItem)
+		if not wrathfulItem then
+			BossState.NotifyMissingWrathful(false)
 			return
 		end
 		BossState.pendingTarget = "Wrathful Vajra"
 		BossState.pendingUntil = now + 3.5
 		BossState.invokingWrathful = true
+		pcall(function()
+			if Fluent and Fluent.Notify then
+				Fluent:Notify({
+					Title = "Wrathful Trial",
+					Content = "Joining " .. wrathfulItem .. "...",
+					Duration = 3,
+				})
+			end
+		end)
 		task.spawn(function()
 			local ok, r1, r2, r3 = pcall(function()
 				local args = {
@@ -3526,7 +3538,7 @@ local function StepAutoBoss(char, isMinigame)
 					if type(rv) == "string" then
 						local low = string.lower(rv)
 						if string.find(low, "need", 1, true) or string.find(low, "don't have", 1, true) or string.find(low, "not enough", 1, true) or string.find(low, "missing", 1, true) then
-							BossState.NotifyMissingWrathful(false, wrathfulItem)
+							BossState.NotifyMissingWrathful(false)
 						end
 					end
 				end
