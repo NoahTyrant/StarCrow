@@ -3875,30 +3875,11 @@ task.spawn(function()
 		local steerUntil = 0
 		local airPad = nil
 		local padConn = nil
-		local noclipConn = nil
-		local savedCollide = {}
 		local startPos = nil
 		local startFloorY = nil
 		local airRatchetY = nil
 		local lastRatchetIdx = 1
-		local function restoreNoclip()
-			for part, wasCollide in pairs(savedCollide) do
-				if part and part.Parent then
-					pcall(function()
-						part.CanCollide = wasCollide
-					end)
-				end
-			end
-			table.clear(savedCollide)
-		end
 		local function destroyAirPad()
-			if noclipConn then
-				pcall(function()
-					noclipConn:Disconnect()
-				end)
-				noclipConn = nil
-			end
-			restoreNoclip()
 			if padConn then
 				pcall(function()
 					padConn:Disconnect()
@@ -3986,28 +3967,6 @@ task.spawn(function()
 			pad.CFrame = CFrame.new(hrp.Position.X, desiredTopY - pad.Size.Y * 0.5, hrp.Position.Z)
 		end
 		padConn = RunService.Heartbeat:Connect(updateAirPad)
-		noclipConn = RunService.Stepped:Connect(function()
-			if not parkourActive or tok ~= parkourToken or parkourPhase ~= "Run" or not Config.AutoMiniGame then
-				if next(savedCollide) ~= nil then
-					restoreNoclip()
-				end
-				return
-			end
-			local char = LocalPlayer.Character
-			if not char then
-				return
-			end
-			for _, desc in ipairs(char:GetDescendants()) do
-				if desc:IsA("BasePart") then
-					if savedCollide[desc] == nil then
-						savedCollide[desc] = desc.CanCollide
-					end
-					if desc.CanCollide then
-						desc.CanCollide = false
-					end
-				end
-			end
-		end)
 		while parkourActive and tok == parkourToken and parkourPhase == "Run" and idx <= #path do
 			if Config.AutoMiniGame then
 				local char = LocalPlayer.Character
