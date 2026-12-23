@@ -1092,6 +1092,84 @@ local function makeSectionHeader(parent, x, y, w, text, color)
 	}, parent)
 end
 
+local function measureTextWidth(text, fontSize, isBold)
+	local s = tostring(text or "")
+	local mult = isBold and 1.05 or 1.0
+	local total = 0
+	for i = 1, #s do
+		local ch = string.sub(s, i, i)
+		if ch == " " then
+			total = total + 0.30
+		elseif string.match(ch, "[ilItfj1!.,'|:;]") then
+			total = total + 0.34
+		elseif string.match(ch, "[MWmwQGOD]") then
+			total = total + 0.78
+		elseif string.match(ch, "%u") then
+			total = total + 0.64
+		else
+			total = total + 0.54
+		end
+	end
+	return total * fontSize * mult
+end
+
+local function countWrappedLines(text, boxW, fontSize, isBold)
+	local s = trim(text)
+	if s == "" then
+		return 1
+	end
+	local spaceW = measureTextWidth(" ", fontSize, isBold)
+	local lines = 1
+	local curW = 0
+	for word in string.gmatch(s, "%S+") do
+		local ww = measureTextWidth(word, fontSize, isBold)
+		if curW == 0 then
+			if ww > boxW then
+				lines = lines + math.ceil(ww / math.max(1, boxW)) - 1
+				curW = ww % math.max(1, boxW)
+			else
+				curW = ww
+			end
+		elseif curW + spaceW + ww <= boxW then
+			curW = curW + spaceW + ww
+		else
+			lines = lines + 1
+			if ww > boxW then
+				lines = lines + math.ceil(ww / math.max(1, boxW)) - 1
+				curW = ww % math.max(1, boxW)
+			else
+				curW = ww
+			end
+		end
+	end
+	return lines
+end
+
+local function pickWrappedFontSize(text, boxW, boxH, maxSize, minSize, lineHeight, isBold)
+	local lh = lineHeight or 1.0
+	local usableW = math.max(8, boxW - 2)
+	local usableH = math.max(8, boxH)
+	for fs = maxSize, minSize, -1 do
+		local ln = countWrappedLines(text, usableW, fs, isBold)
+		local totalH = ln * (fs * lh + 1)
+		if totalH <= usableH + 1 then
+			return fs, ln
+		end
+	end
+	local ln = countWrappedLines(text, usableW, minSize, isBold)
+	return minSize, ln
+end
+
+local function pickSingleLineFontSize(text, boxW, maxSize, minSize, isBold)
+	local usableW = math.max(8, boxW - 2)
+	for fs = maxSize, minSize, -1 do
+		if measureTextWidth(text, fs, isBold) <= usableW then
+			return fs
+		end
+	end
+	return minSize
+end
+
 local function makePillTag(parent, pos, size, text, textColor, textSize, align, zIdx)
 	local bg = make("Frame", {
 		Position = pos,
@@ -1111,7 +1189,6 @@ local function makePillTag(parent, pos, size, text, textColor, textSize, align, 
 		TextColor3 = textColor,
 		TextSize = textSize,
 		TextXAlignment = align or Enum.TextXAlignment.Center,
-		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextStrokeTransparency = 1,
 		ZIndex = (zIdx or 4) + 1,
 	}, bg)
@@ -1342,21 +1419,40 @@ local function renderDashboard()
 			corner(tile, 6)
 			gradient(tile, t.cTop, t.cBot, 90)
 			stroke(tile, Color3.new(1, 1, 1), 1, 0.72)
+			local cleanName = sanitizeText(t.name)
+			local hasCount = (t.count or 1) > 1
+			local nameStripH = 0
+			local nameFs = 7
+			if not hasCount then
+				local _, estLines = pickWrappedFontSize(cleanName, cw - 4, 22, ch >= 56 and 8 or 7, 6, 0.94, true)
+				if estLines >= 3 then
+					nameStripH = 24
+					nameFs = 6
+				elseif estLines == 2 then
+					nameStripH = 19
+					nameFs = 7
+				else
+					nameStripH = 13
+					nameFs = ch >= 56 and 8 or 7
+				end
+				nameFs = pickWrappedFontSize(cleanName, cw - 4, nameStripH, nameFs, 6, 0.94, true)
+			end
+			local imgBottom = hasCount and 15 or (nameStripH + 2)
 			if t.image ~= "" then
 				make("ImageLabel", {
-					Size = UDim2.new(1, -8, 1, -16),
-					Position = UDim2.fromOffset(4, 3),
+					Size = UDim2.new(1, -8, 1, -(imgBottom + 2)),
+					Position = UDim2.fromOffset(4, 2),
 					BackgroundTransparency = 1,
 					Image = t.image,
 					ScaleType = Enum.ScaleType.Fit,
 				}, tile)
 			else
 				make("TextLabel", {
-					Size = UDim2.new(1, -6, 1, -16),
-					Position = UDim2.fromOffset(3, 3),
+					Size = UDim2.new(1, -6, 1, -(imgBottom + 2)),
+					Position = UDim2.fromOffset(3, 2),
 					BackgroundTransparency = 1,
 					Font = Enum.Font.GothamBold,
-					Text = sanitizeText(t.name),
+					Text = cleanName,
 					TextColor3 = PALETTE.Text,
 					TextSize = 8,
 					TextWrapped = true,
@@ -1364,15 +1460,36 @@ local function renderDashboard()
 				}, tile)
 			end
 			if t.tag and t.tag ~= "" then
-				local tw = math.clamp(#t.tag * 5 + 6, 22, cw - 6)
+				local tw = math.clamp(math.ceil(measureTextWidth(t.tag, ch >= 52 and 8 or 7, true)) + 6, 22, cw - 4)
 				makePillTag(tile, UDim2.fromOffset(2, 2), UDim2.fromOffset(tw, 12), t.tag, Color3.fromRGB(254, 240, 138), ch >= 52 and 8 or 7, Enum.TextXAlignment.Center, 4)
 			end
-			if (t.count or 1) > 1 then
+			if hasCount then
 				local cTxt = "x" .. formatShort(t.count)
-				local bw = math.clamp(#cTxt * 6 + 6, 22, cw - 4)
+				local bw = math.clamp(math.ceil(measureTextWidth(cTxt, ch >= 52 and 9 or 8, true)) + 6, 22, cw - 4)
 				makePillTag(tile, UDim2.new(1, -(bw + 2), 1, -14), UDim2.fromOffset(bw, 12), cTxt, PALETTE.Text, ch >= 52 and 9 or 8, Enum.TextXAlignment.Center, 4)
 			else
-				makePillTag(tile, UDim2.new(0, 0, 1, -13), UDim2.new(1, 0, 0, 13), sanitizeText(t.name), PALETTE.Text, ch >= 56 and 8 or 7, Enum.TextXAlignment.Center, 3)
+				local nBg = make("Frame", {
+					Position = UDim2.new(0, 0, 1, -nameStripH),
+					Size = UDim2.new(1, 0, 0, nameStripH),
+					BackgroundColor3 = Color3.fromRGB(6, 9, 15),
+					BackgroundTransparency = 0.12,
+					BorderSizePixel = 0,
+					ZIndex = 3,
+				}, tile)
+				make("TextLabel", {
+					Size = UDim2.new(1, -4, 1, 0),
+					Position = UDim2.fromOffset(2, 0),
+					BackgroundTransparency = 1,
+					Font = Enum.Font.GothamBold,
+					Text = cleanName,
+					TextColor3 = PALETTE.Text,
+					TextSize = nameFs,
+					TextWrapped = true,
+					LineHeight = 0.94,
+					TextXAlignment = Enum.TextXAlignment.Center,
+					TextStrokeTransparency = 1,
+					ZIndex = 4,
+				}, nBg)
 			end
 		end
 	end
@@ -1381,16 +1498,17 @@ local function renderDashboard()
 	local sy = statTopY + 4
 	local statTextSize = math.clamp(statRowH - 8, 11, 15)
 	for _, st in ipairs(data.stats) do
+		local statLine = st.label .. "  •  " .. sanitizeText(st.value)
+		local sFs = pickSingleLineFontSize(statLine, leftW, statTextSize, 9, true)
 		make("TextLabel", {
 			Position = UDim2.fromOffset(leftX, sy),
 			Size = UDim2.fromOffset(leftW, statRowH),
 			BackgroundTransparency = 1,
 			Font = Enum.Font.GothamBlack,
-			Text = st.label .. "  •  " .. sanitizeText(st.value),
+			Text = statLine,
 			TextColor3 = st.color,
-			TextSize = statTextSize,
+			TextSize = sFs,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
 			TextStrokeTransparency = 1,
 		}, Content)
 		sy = sy + statRowH
@@ -1479,22 +1597,23 @@ local function renderDashboard()
 
 		local tx = siSz + 7
 		local tw = math.max(10, cw - tx - 4)
-		local nameFont = isFeatured and (ch >= 36 and 10 or (ch >= 28 and 9 or 8)) or (ch >= 34 and 9 or (ch >= 26 and 8 or 7))
+		local maxNameFont = isFeatured and (ch >= 36 and 10 or (ch >= 28 and 9 or 8)) or (ch >= 34 and 9 or (ch >= 26 and 8 or 7))
+		local cleanSkillName = sanitizeText(sk.name)
 		if hasBadge then
-			local barH = math.clamp(math.floor(ch * 0.35), 11, 14)
-			local nameH = math.max(10, ch - barH - 3)
+			local barH = math.clamp(math.floor(ch * 0.34), 11, 14)
+			local nameH = math.max(12, ch - barH - 3)
+			local skFs = pickWrappedFontSize(cleanSkillName, tw, nameH, maxNameFont, 6, 0.94, true)
 			make("TextLabel", {
 				Position = UDim2.fromOffset(tx, 1),
 				Size = UDim2.fromOffset(tw, nameH),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
-				Text = sanitizeText(sk.name),
+				Text = cleanSkillName,
 				TextColor3 = PALETTE.Text,
-				TextSize = nameFont,
+				TextSize = skFs,
 				TextWrapped = true,
-				LineHeight = 0.96,
+				LineHeight = 0.94,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextStrokeTransparency = 1,
 			}, card)
 
@@ -1510,30 +1629,32 @@ local function renderDashboard()
 				BorderSizePixel = 0,
 			}, card)
 			corner(bar, 4)
+			local traitTxt = sanitizeText(sk.trait)
+			local tMaxFs = isFeatured and (barH >= 13 and 9 or 8) or (barH >= 12 and 8 or 7)
+			local tFs = pickSingleLineFontSize(traitTxt, tw - 4, tMaxFs, 6, true)
 			make("TextLabel", {
 				Size = UDim2.new(1, -4, 1, 0),
 				Position = UDim2.fromOffset(2, 0),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBlack,
-				Text = sanitizeText(sk.trait),
+				Text = traitTxt,
 				TextColor3 = barTxtCol,
-				TextSize = isFeatured and (barH >= 13 and 9 or 8) or (barH >= 12 and 8 or 7),
-				TextTruncate = Enum.TextTruncate.AtEnd,
+				TextSize = tFs,
 				TextStrokeTransparency = 1,
 			}, bar)
 		else
+			local skFs = pickWrappedFontSize(cleanSkillName, tw, ch - 4, maxNameFont, 6, 0.96, false)
 			make("TextLabel", {
 				Position = UDim2.fromOffset(tx, 2),
 				Size = UDim2.fromOffset(tw, ch - 4),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamSemibold,
-				Text = sanitizeText(sk.name),
+				Text = cleanSkillName,
 				TextColor3 = Color3.fromRGB(226, 232, 240),
-				TextSize = nameFont,
+				TextSize = skFs,
 				TextWrapped = true,
-				LineHeight = 0.98,
+				LineHeight = 0.96,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextStrokeTransparency = 1,
 			}, card)
 		end
@@ -1655,18 +1776,19 @@ local function renderDashboard()
 
 			local rx = vpSz + 8
 			local rw = math.max(12, cw - rx - 5)
+			local rodName = sanitizeText(rod.name)
+			local rodFs = pickWrappedFontSize(rodName, rw, math.max(14, ch - 6), ch >= 46 and 11 or 10, 7, 0.96, true)
 			make("TextLabel", {
 				Position = UDim2.fromOffset(rx, 3),
 				Size = UDim2.fromOffset(rw, math.max(14, ch - 6)),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
-				Text = sanitizeText(rod.name),
+				Text = rodName,
 				TextColor3 = rTxtCol,
-				TextSize = ch >= 46 and 11 or 10,
+				TextSize = rodFs,
 				TextWrapped = true,
-				LineHeight = 1.0,
+				LineHeight = 0.96,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextStrokeTransparency = 1,
 			}, card)
 		end
@@ -1701,9 +1823,15 @@ local function renderDashboard()
 			gradient(tile, Color3.fromRGB(48, 62, 88):Lerp(c1, 0.5), Color3.fromRGB(22, 30, 46):Lerp(c2, 0.5), 90)
 			stroke(tile, c1, 1, 0.2)
 
+			local skinName = sanitizeText(sk.name)
+			local maxSkinFs = cw >= 96 and 8 or 7
+			local _, skinLines = pickWrappedFontSize(skinName, cw - 4, 24, maxSkinFs, 6, 0.94, true)
+			local skinStripH = skinLines >= 3 and 26 or (skinLines == 2 and 21 or 15)
+			local skinFs = pickWrappedFontSize(skinName, cw - 4, skinStripH, maxSkinFs, 6, 0.94, true)
+
 			local vpWrap = make("Frame", {
 				Position = UDim2.fromOffset(2, 2),
-				Size = UDim2.new(1, -4, 1, -17),
+				Size = UDim2.new(1, -4, 1, -(skinStripH + 2)),
 				BackgroundTransparency = 1,
 			}, tile)
 			local okVp = false
@@ -1723,7 +1851,7 @@ local function renderDashboard()
 					Size = UDim2.fromScale(1, 1),
 					BackgroundTransparency = 1,
 					Font = Enum.Font.GothamBold,
-					Text = sanitizeText(sk.name),
+					Text = skinName,
 					TextColor3 = PALETTE.Text,
 					TextSize = 8,
 					TextWrapped = true,
@@ -1744,13 +1872,13 @@ local function renderDashboard()
 			end
 			if sk.count > 1 then
 				local cTxt = "x" .. formatShort(sk.count)
-				local bw = math.clamp(#cTxt * 6 + 6, 22, cw - 6)
+				local bw = math.clamp(math.ceil(measureTextWidth(cTxt, 9, true)) + 6, 22, cw - 6)
 				makePillTag(tile, UDim2.new(1, -(bw + 3), 0, 3), UDim2.fromOffset(bw, 13), cTxt, PALETTE.Text, 9, Enum.TextXAlignment.Center, 4)
 			end
 
 			local nameBg = make("Frame", {
-				Position = UDim2.new(0, 0, 1, -15),
-				Size = UDim2.new(1, 0, 0, 15),
+				Position = UDim2.new(0, 0, 1, -skinStripH),
+				Size = UDim2.new(1, 0, 0, skinStripH),
 				BackgroundColor3 = Color3.fromRGB(7, 10, 17),
 				BackgroundTransparency = 0.08,
 				BorderSizePixel = 0,
@@ -1761,10 +1889,12 @@ local function renderDashboard()
 				Position = UDim2.fromOffset(2, 0),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.GothamBold,
-				Text = sanitizeText(sk.name),
+				Text = skinName,
 				TextColor3 = PALETTE.Text,
-				TextSize = cw >= 96 and 8 or 7,
-				TextTruncate = Enum.TextTruncate.AtEnd,
+				TextSize = skinFs,
+				TextWrapped = true,
+				LineHeight = 0.94,
+				TextXAlignment = Enum.TextXAlignment.Center,
 				TextStrokeTransparency = 1,
 				ZIndex = 4,
 			}, nameBg)
