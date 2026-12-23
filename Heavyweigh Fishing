@@ -3953,11 +3953,17 @@ task.spawn(function()
 		local pathFolder = bossFolder and bossFolder:FindFirstChild("Path")
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		local obsRayParams = RaycastParams.new()
+		obsRayParams.FilterType = Enum.RaycastFilterType.Exclude
 		local idx = 1
 		local lastJump = 0
 		local lastFallTp = 0
 		local steerSign = 0
-		local steerUntil = 0
+		local dodgePoint = nil
+		local dodgeExpire = 0
+		local lastProgPos = nil
+		local lastProgTime = 0
+		local stuckUntil = 0
 		local airPad = nil
 		local padConn = nil
 		local startPos = startCheckPos
@@ -4061,8 +4067,10 @@ task.spawn(function()
 				local hum = char and char:FindFirstChildOfClass("Humanoid")
 				if char and hrp and hum and hum.Health > 0 then
 					local exclude = { char }
+					local obsExclude = { char }
 					if pathFolder then
 						table.insert(exclude, pathFolder)
+						table.insert(obsExclude, pathFolder)
 					end
 					local localFolder = workspace:FindFirstChild("TrialParkourLocal")
 					if localFolder then
@@ -4070,8 +4078,10 @@ task.spawn(function()
 					end
 					if airPad then
 						table.insert(exclude, airPad)
+						table.insert(obsExclude, airPad)
 					end
 					rayParams.FilterDescendantsInstances = exclude
+					obsRayParams.FilterDescendantsInstances = obsExclude
 					updateAirPad()
 					local footOffset = (hum.RigType == Enum.HumanoidRigType.R6) and (hrp.Size.Y * 0.5 + 2) or (hum.HipHeight + hrp.Size.Y * 0.5)
 					if not startPos then
@@ -4096,7 +4106,8 @@ task.spawn(function()
 					local now = os.clock()
 					if checkpointPos and hrp.Position.Y < minFloorY - 8 and now - lastFallTp >= 0.25 then
 						lastFallTp = now
-						steerUntil = 0
+						dodgePoint = nil
+						dodgeExpire = 0
 						steerSign = 0
 						local safePos = checkpointPos + Vector3.new(0, 1.5, 0)
 						local nextPos = path[curIdx].Pos
@@ -4120,72 +4131,177 @@ task.spawn(function()
 					if flatDist > 0.4 then
 						local unit = dir.Unit
 						local rightVec = Vector3.new(-unit.Z, 0, unit.X)
-						local function isBlockedAt(origin, castDir, dist)
-							local h1 = workspace:Raycast(origin - Vector3.new(0, 1.5, 0), castDir * dist, rayParams)
-							if h1 and h1.Instance.CanCollide then
-								return true
-							end
-							local h2 = workspace:Raycast(origin, castDir * dist, rayParams)
-							if h2 and h2.Instance.CanCollide then
-								return true
-							end
-							return false
+						local vel = hrp.AssemblyLinearVelocity
+						local horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+						local lookDist = math.clamp(horizSpeed * 0.45, 7.5, 14)
+						if flatDist < lookDist then
+							lookDist = math.max(3.5, flatDist)
 						end
-						local blocked = isBlockedAt(hrp.Position, unit, 8)
-							or isBlockedAt(hrp.Position + rightVec * 1.2, unit, 6.5)
-							or isBlockedAt(hrp.Position - rightVec * 1.2, unit, 6.5)
+						local function castWallDist(origin, castDir, dist)
+							local minD = nil
+							local h1 = workspace:Raycast(origin - Vector3.new(0, 1.8, 0), castDir * dist, obsRayParams)
+							if h1 and h1.Instance.CanCollide and h1.Normal.Y < 0.65 then
+								minD = h1.Distance
+							end
+							local h2 = workspace:Raycast(origin - Vector3.new(0, 0.2, 0), castDir * dist, obsRayParams)
+							if h2 and h2.Instance.CanCollide and h2.Normal.Y < 0.65 then
+								if not minD or h2.Distance < minD then
+									minD = h2.Distance
+								end
+							end
+							local h3 = workspace:Raycast(origin + Vector3.new(0, 1.2, 0), castDir * dist, obsRayParams)
+							if h3 and h3.Instance.CanCollide and h3.Normal.Y < 0.65 then
+								if not minD or h3.Distance < minD then
+									minD = h3.Distance
+								end
+							end
+							return minD
+						end
+						local function checkCorridor(origin, castDir, rVec, dist, halfW)
+							local dCenter = castWallDist(origin, castDir, dist)
+							local dRight = castWallDist(origin + rVec * halfW, castDir, math.max(3, dist - 1.2))
+							local dLeft = castWallDist(origin - rVec * halfW, castDir, math.max(3, dist - 1.2))
+							local minD = dCenter
+							if dRight and (not minD or dRight < minD) then
+								minD = dRight
+							end
+							if dLeft and (not minD or dLeft < minD) then
+								minD = dLeft
+							end
+							return minD ~= nil, minD or dist
+						end
+						local function isLowJumpable(origin, castDir, dist)
+							local lowHit = workspace:Raycast(origin - Vector3.new(0, 1.8, 0), castDir * dist, obsRayParams)
+							if not (lowHit and lowHit.Instance.CanCollide and lowHit.Normal.Y < 0.65) then
+								return false
+							end
+							local midHit = workspace:Raycast(origin + Vector3.new(0, 1.6, 0), castDir * dist, obsRayParams)
+							if midHit and midHit.Instance.CanCollide and midHit.Normal.Y < 0.65 then
+								return false
+							end
+							local highHit = workspace:Raycast(origin + Vector3.new(0, 3.4, 0), castDir * dist, obsRayParams)
+							if highHit and highHit.Instance.CanCollide and highHit.Normal.Y < 0.65 then
+								return false
+							end
+							return true
+						end
+						if not lastProgPos then
+							lastProgPos = hrp.Position
+							lastProgTime = now
+						elseif now - lastProgTime >= 0.35 then
+							local movedFlat = Vector3.new(hrp.Position.X - lastProgPos.X, 0, hrp.Position.Z - lastProgPos.Z).Magnitude
+							if movedFlat < 0.7 and flatDist > 3 then
+								stuckUntil = now + 0.35
+								dodgePoint = nil
+								dodgeExpire = 0
+								steerSign = steerSign ~= 0 and -steerSign or 1
+							end
+							lastProgPos = hrp.Position
+							lastProgTime = now
+						end
+						local blocked, hitDist = checkCorridor(hrp.Position, unit, rightVec, lookDist, 1.4)
+						local lowObstacle = blocked and hitDist <= 6.5 and isLowJumpable(hrp.Position, unit, math.min(hitDist + 1.5, 7))
 						local steered = false
-						if blocked or now < steerUntil then
+						if not blocked then
+							dodgePoint = nil
+							dodgeExpire = 0
+						elseif dodgePoint then
+							local dVec = Vector3.new(dodgePoint.X - hrp.Position.X, 0, dodgePoint.Z - hrp.Position.Z)
+							local dDist = dVec.Magnitude
+							if dDist <= 2.6 or now > dodgeExpire then
+								dodgePoint = nil
+								dodgeExpire = 0
+							else
+								local dUnit = dVec.Unit
+								local dRight = Vector3.new(-dUnit.Z, 0, dUnit.X)
+								local dBlocked = checkCorridor(hrp.Position, dUnit, dRight, math.min(dDist, 5), 1.1)
+								if dBlocked then
+									dodgePoint = nil
+									dodgeExpire = 0
+								else
+									moveTarget = dodgePoint
+									steered = true
+								end
+							end
+						end
+						if not steered and ((blocked and not lowObstacle) or now < stuckUntil) then
 							local order = steerSign ~= 0 and { steerSign, -steerSign } or { -1, 1 }
-							local bestSide = nil
+							local bestTarget = nil
+							local bestScore = -1e9
 							local chosenSign = 0
-							for _, requireRealGround in ipairs({ true, false }) do
-								for _, sign in ipairs(order) do
-									for _, width in ipairs({ 4.5, 7 }) do
-										local sideOffset = rightVec * (sign * width)
-										local sidePos = hrp.Position + sideOffset
-										local sideGround = not requireRealGround or workspace:Raycast(sidePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams) ~= nil
-										local sideBlocked = isBlockedAt(hrp.Position, rightVec * sign, width)
-										local fwdBlocked = isBlockedAt(sidePos, unit, 6)
-										if sideGround and not sideBlocked and not fwdBlocked then
-											bestSide = sidePos + unit * 6
-											chosenSign = sign
+							local fwdProbe = math.clamp(hitDist + 5, 6, 11)
+							for _, sign in ipairs(order) do
+								for _, width in ipairs({ 2.5, 4.2, 6.2, 8.5 }) do
+									local sideBlocked = castWallDist(hrp.Position, rightVec * sign, width + 0.6) ~= nil
+									if not sideBlocked then
+										local sidePos = hrp.Position + rightVec * (sign * width)
+										local fwdBlocked = checkCorridor(sidePos, unit, rightVec, fwdProbe, 1.2)
+										if not fwdBlocked then
+											local hasGround = workspace:Raycast(sidePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams) ~= nil
+											local score = 100 - width * 10
+											if hasGround then
+												score = score + 18
+											end
+											if sign == steerSign then
+												score = score + 8
+											end
+											if score > bestScore then
+												bestScore = score
+												chosenSign = sign
+												bestTarget = sidePos + unit * math.clamp(hitDist + 3.5, 4.5, 9)
+											end
 											break
 										end
 									end
-									if bestSide then
-										break
-									end
-								end
-								if bestSide then
-									break
 								end
 							end
-							if bestSide then
-								moveTarget = bestSide
-								steered = true
-								if blocked then
-									steerSign = chosenSign
-									steerUntil = now + 0.35
+							if not bestTarget then
+								for _, sign in ipairs(order) do
+									for _, deg in ipairs({ 35, 60 }) do
+										local rad = math.rad(deg * sign)
+										local c, s = math.cos(rad), math.sin(rad)
+										local candDir = Vector3.new(unit.X * c - unit.Z * s, 0, unit.X * s + unit.Z * c).Unit
+										local candRight = Vector3.new(-candDir.Z, 0, candDir.X)
+										local cBlocked, cDist = checkCorridor(hrp.Position, candDir, candRight, 8, 1.1)
+										if not cBlocked or cDist >= 5 then
+											local probePos = hrp.Position + candDir * math.min(cDist, 7.5)
+											local hasGround = workspace:Raycast(probePos + Vector3.new(0, 1, 0), Vector3.new(0, -8, 0), rayParams) ~= nil
+											local score = cDist * 4 - deg * 0.6
+											if hasGround then
+												score = score + 15
+											end
+											if score > bestScore then
+												bestScore = score
+												chosenSign = sign
+												bestTarget = probePos
+											end
+										end
+									end
 								end
-							else
-								steerUntil = 0
+							end
+							if bestTarget then
+								dodgePoint = bestTarget
+								dodgeExpire = now + 0.65
+								steerSign = chosenSign
+								moveTarget = bestTarget
+								steered = true
 							end
 						end
 						hum:MoveTo(moveTarget)
 						local moveDir = Vector3.new(moveTarget.X - hrp.Position.X, 0, moveTarget.Z - hrp.Position.Z)
 						local moveUnit = moveDir.Magnitude > 0.2 and moveDir.Unit or unit
 						local grounded = hum.FloorMaterial ~= Enum.Material.Air
-						if grounded and now - lastJump >= 0.3 then
+						if grounded and now - lastJump >= 0.28 then
 							local shouldJump = false
-							local vel = hrp.AssemblyLinearVelocity
-							local horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
 							local edgeDist = math.clamp(horizSpeed * 0.14, 1.8, 3.2)
 							local edgeRay = workspace:Raycast(hrp.Position + moveUnit * edgeDist + Vector3.new(0, 0.5, 0), Vector3.new(0, -8, 0), rayParams)
 							if not edgeRay then
 								shouldJump = true
 							end
-							if not shouldJump and blocked and not steered and isBlockedAt(hrp.Position, unit, 3.5) then
+							if not shouldJump and lowObstacle and hitDist <= 5.5 then
+								shouldJump = true
+							end
+							if not shouldJump and ((blocked and not steered and hitDist <= 4) or now < stuckUntil) then
 								shouldJump = true
 							end
 							if not shouldJump and target.Y - hrp.Position.Y > 2.2 and flatDist <= 10 then
