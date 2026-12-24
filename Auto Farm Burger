@@ -8,10 +8,10 @@ if game.PlaceId ~= targetPlaceId then
     return
 end
 
-local queueTeleport = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
+local queueTeleport = (syn and syn.queue_on_teleport) or queue_on_teleport or queueonteleport or (fluxus and fluxus.queue_on_teleport)
 if queueTeleport then
     pcall(function()
-        queueTeleport('repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer and game.Players.LocalPlayer.Character; if game.PlaceId == ' .. tostring(targetPlaceId) .. ' then loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Auto%20Farm%20Burger"))() end')
+        queueTeleport('repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer and game.Players.LocalPlayer.Character; if game.PlaceId == ' .. tostring(targetPlaceId) .. ' then loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Auto%20Farm%20GingerbreadMan"))() end')
     end)
 end
 
@@ -40,18 +40,24 @@ pcall(function()
     end)
 end)
 
+local MIN_TWEEN_SPEED = 100
+local MAX_TWEEN_SPEED = 1000
+local TWEEN_STEP = 50
+local FINAL_POS = Vector3.new(-1.92, 24.94, 46813.37)
+local CRUISE_Y = FINAL_POS.Y + 55
+
 local Config = {
     FastAttackEnabled = true,
     FastAttackMultiplier = 200,
     KillAuraEnabled = true,
     KillAuraDistance = 1000,
     AutoFarmEnabled = true,
-    BringBurger = true,
-    AutoResetMinutes = 5
+    BringItems = true,
+    TweenSpeed = 500
 }
 
 local SAVE_FOLDER = "StarCrowHub"
-local SAVE_FILE = SAVE_FOLDER .. "/Auto Farm Burger.json"
+local SAVE_FILE = SAVE_FOLDER .. "/Auto Farm GingerbreadMan.json"
 
 local function SaveConfig()
     pcall(function()
@@ -71,14 +77,14 @@ local function LoadConfig()
             end
         end
     end)
+    Config.TweenSpeed = math.clamp(tonumber(Config.TweenSpeed) or 500, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
 end
 
 LoadConfig()
 
 local isResetting = false
-local scriptStartTick = tick()
-local nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-local lastBossBroughtTick = 0
+local arrivedAtFinal = false
+local updateSpeedLabel = nil
 
 local function isAuraActive()
     return Config.KillAuraEnabled and not isResetting
@@ -164,15 +170,6 @@ local function silenceAttackSounds(parent)
             end)
         end
     end
-end
-
-local function restoreAllSounds()
-    for obj, origVol in pairs(originalSoundVolumes) do
-        if obj and obj.Parent then
-            pcall(function() obj.Volume = origVol end)
-        end
-    end
-    table.clear(originalSoundVolumes)
 end
 
 local function activateHeldTool()
@@ -351,10 +348,13 @@ task.spawn(function()
             if char then
                 local tool = char:FindFirstChildOfClass("Tool")
                 if not tool or not isMelee(tool) then
-                    for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                        if t:IsA("Tool") and isMelee(t) then
-                            t.Parent = char
-                            break
+                    local bp = LocalPlayer:FindFirstChild("Backpack")
+                    if bp then
+                        for _, t in ipairs(bp:GetChildren()) do
+                            if t:IsA("Tool") and isMelee(t) then
+                                t.Parent = char
+                                break
+                            end
                         end
                     end
                 end
@@ -364,9 +364,15 @@ task.spawn(function()
     end
 end)
 
-local targetItems = { ["Burger"] = true, ["GoldenBurger"] = true, ["DiamondBurger"] = true }
+local targetItems = {
+    ["Burger"] = true,
+    ["GoldenBurger"] = true,
+    ["DiamondBurger"] = true,
+    ["SmallGingerbreadMan"] = true,
+    ["MediumGingerbreadMan"] = true,
+    ["LargeGingerbreadMan"] = true
+}
 local itemQueue = {}
-local collectTimer = 0
 
 local function isItemEquipped(obj)
     local ancestor = obj.Parent
@@ -379,30 +385,47 @@ local function isItemEquipped(obj)
     return false
 end
 
-local function isValidBurger(obj)
+local function isValidItem(obj)
     if not (obj and obj.Parent and targetItems[obj.Name]) then return false end
+    if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return false end
     if obj:FindFirstAncestor("Spawners") or obj:FindFirstAncestor("Spawner") then return false end
     if obj:FindFirstAncestor("FloatingCastle") then return false end
+    if obj:FindFirstAncestor("Drops") or obj:FindFirstAncestor("Drops-Shiny") then return false end
     local map = workspace:FindFirstChild("Map")
     if map and obj:IsDescendantOf(map) then return false end
     if isItemEquipped(obj) then return false end
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health > 0 then return false end
     local p = obj.Parent
     if p and string.find(string.lower(p.Name), "spawn") then return false end
     return true
 end
 
+local function getTargetPart(item)
+    if item:IsA("Model") or item:IsA("Tool") then
+        return item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
+    elseif item:IsA("BasePart") then
+        return item
+    end
+    return nil
+end
+
 local function addToQueue(obj)
-    if isValidBurger(obj) then
-        for _, v in ipairs(itemQueue) do if v == obj then return end end
+    if isValidItem(obj) then
+        for _, v in ipairs(itemQueue) do
+            if v == obj then return end
+        end
         table.insert(itemQueue, obj)
     end
 end
 
-for _, obj in ipairs(workspace:GetDescendants()) do addToQueue(obj) end
+for _, obj in ipairs(workspace:GetDescendants()) do
+    addToQueue(obj)
+end
 workspace.DescendantAdded:Connect(addToQueue)
 
 task.spawn(function()
-    while task.wait(1.5) do
+    while task.wait(1) do
         for _, obj in ipairs(workspace:GetChildren()) do
             if targetItems[obj.Name] then addToQueue(obj) end
         end
@@ -415,15 +438,15 @@ task.spawn(function()
     end
 end)
 
-local function getNearbyBurgerCount()
+local function getNearbyItemCount()
     local camPos = Camera.CFrame.Position
     local count = 0
     for i = #itemQueue, 1, -1 do
         local item = itemQueue[i]
-        if not isValidBurger(item) then
+        if not isValidItem(item) then
             table.remove(itemQueue, i)
         else
-            local targetPart = item:IsA("Model") and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) or (item:IsA("BasePart") and item)
+            local targetPart = getTargetPart(item)
             if targetPart and (camPos - targetPart.Position).Magnitude <= 1000 then
                 count = count + 1
             end
@@ -432,11 +455,11 @@ local function getNearbyBurgerCount()
     return count
 end
 
-local function waitForBurgersCollected(maxWait)
-    local timeout = maxWait or 5
+local function waitForItemsCollected(maxWait)
+    local timeout = maxWait or 3
     local start = tick()
     while tick() - start < timeout do
-        if getNearbyBurgerCount() == 0 then
+        if getNearbyItemCount() == 0 then
             break
         end
         task.wait(0.2)
@@ -444,26 +467,26 @@ local function waitForBurgersCollected(maxWait)
     task.wait(0.3)
 end
 
-RunService.RenderStepped:Connect(function(deltaTime)
-    if not Config.BringBurger or isResetting then return end
+RunService.RenderStepped:Connect(function()
+    if not Config.BringItems or isResetting then return end
 
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     local targetCFrame = Camera.CFrame * CFrame.new(0, 0, -2)
     local camPos = Camera.CFrame.Position
-    local hasBurgersNearby = false
+    local hasItemsNearby = false
 
     for i = #itemQueue, 1, -1 do
         local item = itemQueue[i]
-        if not isValidBurger(item) then
+        if not isValidItem(item) then
             table.remove(itemQueue, i)
         else
-            local targetPart = item:IsA("Model") and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) or (item:IsA("BasePart") and item)
+            local targetPart = getTargetPart(item)
             if targetPart and (camPos - targetPart.Position).Magnitude <= 1000 then
-                hasBurgersNearby = true
-                if item:IsA("Model") then
+                hasItemsNearby = true
+                if item:IsA("Model") or item:IsA("Tool") then
                     item:PivotTo(targetCFrame)
-                    for _, p in ipairs(item:GetChildren()) do
+                    for _, p in ipairs(item:GetDescendants()) do
                         if p:IsA("BasePart") then
                             p.CanCollide = false
                             p.AssemblyLinearVelocity = Vector3.zero
@@ -473,6 +496,11 @@ RunService.RenderStepped:Connect(function(deltaTime)
                                 firetouchinterest(hrp, p, 1)
                             end
                         elseif p:IsA("ProximityPrompt") then
+                            p.RequiresLineOfSight = false
+                            p.HoldDuration = 0
+                            if p.MaxActivationDistance < 25 then
+                                p.MaxActivationDistance = 25
+                            end
                             if fireproximityprompt then
                                 fireproximityprompt(p)
                             end
@@ -487,11 +515,16 @@ RunService.RenderStepped:Connect(function(deltaTime)
                         firetouchinterest(hrp, item, 0)
                         firetouchinterest(hrp, item, 1)
                     end
-                end
-                for _, prompt in ipairs(item:GetDescendants()) do
-                    if prompt:IsA("ProximityPrompt") then
-                        if fireproximityprompt then
-                            fireproximityprompt(prompt)
+                    for _, prompt in ipairs(item:GetDescendants()) do
+                        if prompt:IsA("ProximityPrompt") then
+                            prompt.RequiresLineOfSight = false
+                            prompt.HoldDuration = 0
+                            if prompt.MaxActivationDistance < 25 then
+                                prompt.MaxActivationDistance = 25
+                            end
+                            if fireproximityprompt then
+                                fireproximityprompt(prompt)
+                            end
                         end
                     end
                 end
@@ -499,7 +532,7 @@ RunService.RenderStepped:Connect(function(deltaTime)
         end
     end
 
-    if hasBurgersNearby then
+    if hasItemsNearby then
         pcall(function()
             VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
             VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
@@ -507,83 +540,93 @@ RunService.RenderStepped:Connect(function(deltaTime)
     end
 end)
 
-local cachedBosses = {}
-local bossTargets = {
-    thiefking = true,
-    mastersamurai = true,
-    eldervampire = true,
-    gnomechampion = true,
-    kingice = true,
-}
-
-local function getBossKey(model)
-    local name = string.gsub(string.lower(model.Name), "%s+", "")
-    if string.find(name, "thief") then
-        return "thiefking"
+RunService.Stepped:Connect(function()
+    if not Config.AutoFarmEnabled or isResetting then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            part.CanCollide = false
+        end
     end
-    for n in pairs(bossTargets) do
-        if string.find(name, n) then return n end
-    end
-    return nil
-end
-
-local function registerBoss(v)
-    local key = getBossKey(v)
-    if not key then return end
-    local hum = v:FindFirstChildOfClass("Humanoid")
-    if hum and hum.Health > 0 then
-        cachedBosses[key] = v
-        hum.Died:Connect(function()
-            if cachedBosses[key] == v then cachedBosses[key] = nil end
-        end)
-    end
-end
-
-for _, v in ipairs(workspace:GetDescendants()) do
-    if v:IsA("Model") then registerBoss(v) end
-end
-
-workspace.DescendantAdded:Connect(function(v)
-    if v:IsA("Model") then registerBoss(v) end
 end)
 
-workspace.DescendantRemoving:Connect(function(v)
-    if not v:IsA("Model") then return end
-    local key = getBossKey(v)
-    if key and cachedBosses[key] == v then cachedBosses[key] = nil end
-end)
-
-local bosses = {
-    { n = "thiefking", pos = CFrame.new(37.89, 46.74, -18019.26) },
-    { n = "mastersamurai", pos = CFrame.new(103.27, 40.89, -3560.05) },
-    { n = "eldervampire", pos = CFrame.new(103.08, 37.85, 7407.76) },
-    { n = "gnomechampion", pos = CFrame.new(37.76, 3.00, 13993.09) },
-    { n = "kingice", pos = CFrame.new(24.27, 3.00, 45907.91) },
-}
-
-local function requestStreamTeleport(cf)
+RunService.Heartbeat:Connect(function(dt)
+    if not Config.AutoFarmEnabled or isResetting then return end
     local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    hrp.CFrame = cf
-    hrp.AssemblyLinearVelocity = Vector3.zero
-    hrp.AssemblyAngularVelocity = Vector3.zero
-end
-
-local currentIdx = 1
-local hoverPos = nil
-local visited = false
-local engaged = false
-local autoFarmStartTime = tick()
-
-RunService.Heartbeat:Connect(function()
-    if isResetting then return end
-    local char = LocalPlayer.Character
-    if not char or not hoverPos or not Config.AutoFarmEnabled then return end
+    if not char then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
-    if hrp then
-        hrp.CFrame = hoverPos
-        hrp.Velocity = Vector3.new(0, 0, 0)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return end
+
+    if hum.Sit then
+        hum.Sit = false
+    end
+
+    if arrivedAtFinal then
+        hrp.CFrame = CFrame.new(FINAL_POS)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        return
+    end
+
+    local pos = hrp.Position
+    local flatDiff = Vector3.new(FINAL_POS.X - pos.X, 0, FINAL_POS.Z - pos.Z)
+    local horizDist = flatDiff.Magnitude
+
+    if horizDist > 15 then
+        local horizStep = math.min(horizDist, Config.TweenSpeed * dt)
+        local nextXZ = Vector3.new(pos.X, 0, pos.Z) + flatDiff.Unit * horizStep
+        local dy = CRUISE_Y - pos.Y
+        local yStep = math.min(math.abs(dy), math.max(120, Config.TweenSpeed * 0.5) * dt)
+        local nextY = pos.Y + (dy >= 0 and yStep or -yStep)
+        local nextPos = Vector3.new(nextXZ.X, nextY, nextXZ.Z)
+        local flatTarget = Vector3.new(FINAL_POS.X, nextY, FINAL_POS.Z)
+        if (flatTarget - nextPos).Magnitude > 0.1 then
+            hrp.CFrame = CFrame.lookAt(nextPos, flatTarget)
+        else
+            hrp.CFrame = CFrame.new(nextPos)
+        end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    else
+        local diff = FINAL_POS - pos
+        local dist = diff.Magnitude
+        if dist <= 5 then
+            hrp.CFrame = CFrame.new(FINAL_POS)
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            arrivedAtFinal = true
+        else
+            local step = math.min(dist, Config.TweenSpeed * dt)
+            local nextPos = pos + diff.Unit * step
+            local flatTarget = Vector3.new(FINAL_POS.X, nextPos.Y, FINAL_POS.Z)
+            if (flatTarget - nextPos).Magnitude > 0.1 then
+                hrp.CFrame = CFrame.lookAt(nextPos, flatTarget)
+            else
+                hrp.CFrame = CFrame.new(nextPos)
+            end
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.75) do
+        if Config.AutoFarmEnabled and not isResetting and not arrivedAtFinal then
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local diff = FINAL_POS - hrp.Position
+                if diff.Magnitude > 50 then
+                    local ahead = hrp.Position + diff.Unit * math.min(350, diff.Magnitude)
+                    pcall(function()
+                        LocalPlayer:RequestStreamAroundAsync(ahead, 2)
+                    end)
+                end
+            end
+        end
     end
 end)
 
@@ -597,10 +640,13 @@ task.spawn(function()
         if char and isAuraActive() then
             local tool = char:FindFirstChildOfClass("Tool")
             if not tool or not isMelee(tool) then
-                for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                    if t:IsA("Tool") and isMelee(t) then
-                        t.Parent = char
-                        break
+                local bp = LocalPlayer:FindFirstChild("Backpack")
+                if bp then
+                    for _, t in ipairs(bp:GetChildren()) do
+                        if t:IsA("Tool") and isMelee(t) then
+                            t.Parent = char
+                            break
+                        end
                     end
                 end
             end
@@ -659,69 +705,30 @@ end)
 
 local function forceResetUntilDead()
     isResetting = true
-    hoverPos = nil
-    local dead = false
-    local startTime = tick()
-    while tick() - startTime < 10 do
-        local c = LocalPlayer.Character
-        local h = c and c:FindFirstChildOfClass("Humanoid")
-        if not h or h.Health <= 0 then
-            dead = true
-            break
-        end
-        pcall(function()
-            local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
-            Remotes.Reset.fireServer()
-        end)
-        task.wait(0.5)
-        local cAfter = LocalPlayer.Character
-        local hAfter = cAfter and cAfter:FindFirstChildOfClass("Humanoid")
-        if not hAfter or hAfter.Health <= 0 then
-            dead = true
-            break
-        end
-    end
-    if not dead then
-        while true do
-            local c = LocalPlayer.Character
-            local h = c and c:FindFirstChildOfClass("Humanoid")
-            if not h or h.Health <= 0 then break end
-            pcall(function()
-                local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
-                Remotes.Reset.fireServer()
-            end)
-            task.wait(0.5)
-        end
-    end
-    repeat task.wait(0.2) until LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") and LocalPlayer.Character:FindFirstChildOfClass("Humanoid").Health > 0 and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    task.wait(1)
+    if updateSpeedLabel then updateSpeedLabel() end
+    pcall(function()
+        local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+        Remotes.Reset.fireServer()
+    end)
+    task.wait(3)
     isResetting = false
+    if updateSpeedLabel then updateSpeedLabel() end
 end
 
 local function executeResetCycle(count)
     local totalResets = count or 3
     isResetting = true
-    hoverPos = nil
+    if updateSpeedLabel then updateSpeedLabel() end
     for i = 1, totalResets do
         forceResetUntilDead()
-        if i < totalResets then
-            task.wait(1.5)
-        end
     end
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    autoFarmStartTime = tick()
     isResetting = false
+    if updateSpeedLabel then updateSpeedLabel() end
 end
 
 task.spawn(function()
     while task.wait(0.1) do
-        if not Config.AutoFarmEnabled then
-            hoverPos = nil
-            continue
-        end
-
-        if isResetting then
-            hoverPos = nil
+        if not Config.AutoFarmEnabled or isResetting then
             task.wait(0.2)
             continue
         end
@@ -730,94 +737,37 @@ task.spawn(function()
         if not char then continue end
 
         local hrp = char:FindFirstChild("HumanoidRootPart")
-        local hum = char:FindFirstChild("Humanoid")
+        local hum = char:FindFirstChildOfClass("Humanoid")
         if not hrp or not hum then continue end
 
-        if tick() >= nextResetTick then
-            waitForBurgersCollected(3)
-            hoverPos = nil
-            currentIdx = 1
-            executeResetCycle(3)
-            task.wait(2)
-            continue
-        end
-
         if hum.Health <= 0 then
-            hoverPos = nil
-            visited = false
-            engaged = false
-            currentIdx = 1
             task.wait(1)
             continue
         end
 
-        if currentIdx <= #bosses then
-            local info = bosses[currentIdx]
-            local targetBoss = cachedBosses[info.n]
-
-            if not visited then
-                requestStreamTeleport(info.pos)
-                hoverPos = CFrame.new(info.pos.Position + Vector3.new(0, 30, 0))
-                visited = true
-            end
-
-            if targetBoss and targetBoss.Parent then
-                local bHrp = targetBoss:FindFirstChild("HumanoidRootPart")
-                local bHum = targetBoss:FindFirstChildOfClass("Humanoid")
-
-                if bHrp and bHum and bHum.Health > 0 then
-                    engaged = true
-                    lastBossBroughtTick = tick()
-                    bHrp.CFrame = CFrame.new(info.pos.Position)
-                    bHrp.Velocity = Vector3.new(0, 0, 0)
-                    hoverPos = CFrame.lookAt(info.pos.Position + Vector3.new(0, 30, 0), info.pos.Position)
-                elseif (bHum and bHum.Health <= 0) or not targetBoss.Parent then
-                    if engaged then
-                        repeat
-                            task.wait(0.2)
-                        until getNearbyBurgerCount() == 0
-                        task.wait(0.5)
-                        engaged = false
-                        visited = false
-                        currentIdx = currentIdx + 1
-                    end
-                end
-            else
-                if engaged then
-                    repeat
-                        task.wait(0.2)
-                    until getNearbyBurgerCount() == 0
-                    task.wait(0.5)
-                    engaged = false
-                    visited = false
-                    currentIdx = currentIdx + 1
-                else
-                    hoverPos = CFrame.new(info.pos.Position + Vector3.new(0, 30, 0))
-                end
-            end
-        else
-            repeat
-                task.wait(0.2)
-            until getNearbyBurgerCount() == 0
+        if arrivedAtFinal then
+            pcall(function()
+                LocalPlayer:RequestStreamAroundAsync(FINAL_POS, 2)
+            end)
+            waitForItemsCollected(3)
             task.wait(0.5)
-            hoverPos = nil
-            currentIdx = 1
+            arrivedAtFinal = false
             executeResetCycle(3)
-            task.wait(3)
+            task.wait(2)
         end
     end
 end)
 
 local FloatGui = Instance.new("ScreenGui")
-FloatGui.Name = "AutoFarmBurgerGui"
+FloatGui.Name = "AutoFarmGingerbreadManGui"
 FloatGui.ResetOnSpawn = false
 FloatGui.DisplayOrder = 10000
 pcall(function() FloatGui.Parent = game:GetService("CoreGui") end)
 if not FloatGui.Parent then FloatGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 200, 0, 54)
-MainFrame.Position = UDim2.new(0.5, -100, 0.1, 0)
+MainFrame.Size = UDim2.new(0, 210, 0, 54)
+MainFrame.Position = UDim2.new(0.5, -105, 0.1, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(18, 16, 28)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
@@ -844,23 +794,23 @@ local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, 0, 0, 20)
 TitleLabel.Position = UDim2.new(0, 0, 0, 2)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "Auto Farm Burger"
+TitleLabel.Text = "Auto Farm GingerbreadMan"
 TitleLabel.TextColor3 = Color3.fromRGB(225, 135, 255)
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.TextSize = 12
 TitleLabel.Parent = MainFrame
 
-local ResetTimerLabel = Instance.new("TextLabel")
-ResetTimerLabel.Size = UDim2.new(0, 126, 0, 20)
-ResetTimerLabel.Position = UDim2.new(0, 8, 0, 26)
-ResetTimerLabel.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
-ResetTimerLabel.BorderSizePixel = 0
-ResetTimerLabel.Text = "Reset in: 05:00"
-ResetTimerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-ResetTimerLabel.Font = Enum.Font.GothamBold
-ResetTimerLabel.TextSize = 11
-ResetTimerLabel.Parent = MainFrame
-Instance.new("UICorner", ResetTimerLabel).CornerRadius = UDim.new(0, 4)
+local TweenSpeedLabel = Instance.new("TextLabel")
+TweenSpeedLabel.Size = UDim2.new(0, 136, 0, 20)
+TweenSpeedLabel.Position = UDim2.new(0, 8, 0, 26)
+TweenSpeedLabel.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+TweenSpeedLabel.BorderSizePixel = 0
+TweenSpeedLabel.Text = "Tween Speed: " .. tostring(Config.TweenSpeed)
+TweenSpeedLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TweenSpeedLabel.Font = Enum.Font.GothamBold
+TweenSpeedLabel.TextSize = 11
+TweenSpeedLabel.Parent = MainFrame
+Instance.new("UICorner", TweenSpeedLabel).CornerRadius = UDim.new(0, 4)
 
 local MinusBtn = Instance.new("TextButton")
 MinusBtn.Size = UDim2.new(0, 24, 0, 20)
@@ -884,36 +834,20 @@ PlusBtn.TextSize = 14
 PlusBtn.Parent = MainFrame
 Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
 
-local function updateTimerLabel()
-    local remaining = math.max(0, math.floor(nextResetTick - tick()))
-    local mins = math.floor(remaining / 60)
-    local secs = remaining % 60
-    if isResetting then
-        ResetTimerLabel.Text = "Auto Reset..."
-    else
-        ResetTimerLabel.Text = string.format("Reset in: %02d:%02d", mins, secs)
-    end
+updateSpeedLabel = function()
+    TweenSpeedLabel.Text = "Tween Speed: " .. tostring(Config.TweenSpeed)
 end
 
 MinusBtn.MouseButton1Click:Connect(function()
-    Config.AutoResetMinutes = math.max(1, Config.AutoResetMinutes - 1)
+    Config.TweenSpeed = math.clamp(Config.TweenSpeed - TWEEN_STEP, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
     SaveConfig()
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    updateTimerLabel()
+    updateSpeedLabel()
 end)
 
 PlusBtn.MouseButton1Click:Connect(function()
-    Config.AutoResetMinutes = Config.AutoResetMinutes + 1
+    Config.TweenSpeed = math.clamp(Config.TweenSpeed + TWEEN_STEP, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
     SaveConfig()
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    updateTimerLabel()
-end)
-
-task.spawn(function()
-    while true do
-        task.wait(1)
-        updateTimerLabel()
-    end
+    updateSpeedLabel()
 end)
 
 do
