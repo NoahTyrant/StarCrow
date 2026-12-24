@@ -53,7 +53,8 @@ local Config = {
     KillAuraDistance = 1000,
     AutoFarmEnabled = true,
     BringItems = true,
-    TweenSpeed = 500
+    TweenSpeed = 500,
+    AutoResetMinutes = 10
 }
 
 local SAVE_FOLDER = "StarCrowHub"
@@ -85,6 +86,7 @@ LoadConfig()
 local isResetting = false
 local arrivedAtFinal = false
 local updateSpeedLabel = nil
+local nextResetTick = tick() + (Config.AutoResetMinutes * 60)
 
 local function isAuraActive()
     return Config.KillAuraEnabled and not isResetting
@@ -755,9 +757,18 @@ local function executeResetCycle(count)
             task.wait(1.5)
         end
     end
+    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
     isResetting = false
     if updateSpeedLabel then updateSpeedLabel() end
 end
+
+task.spawn(function()
+    while task.wait(1) do
+        if not isResetting and tick() >= nextResetTick then
+            executeResetCycle(3)
+        end
+    end
+end)
 
 task.spawn(function()
     while task.wait(0.1) do
@@ -799,7 +810,7 @@ pcall(function() FloatGui.Parent = game:GetService("CoreGui") end)
 if not FloatGui.Parent then FloatGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 210, 0, 54)
+MainFrame.Size = UDim2.new(0, 210, 0, 80)
 MainFrame.Position = UDim2.new(0.5, -105, 0.1, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(18, 16, 28)
 MainFrame.BorderSizePixel = 0
@@ -885,6 +896,74 @@ PlusBtn.MouseButton1Click:Connect(function()
     Config.TweenSpeed = math.clamp(Config.TweenSpeed + TWEEN_STEP, MIN_TWEEN_SPEED, MAX_TWEEN_SPEED)
     SaveConfig()
     updateSpeedLabel()
+end)
+
+local ResetTimerLabel = Instance.new("TextLabel")
+ResetTimerLabel.Size = UDim2.new(0, 136, 0, 20)
+ResetTimerLabel.Position = UDim2.new(0, 8, 0, 52)
+ResetTimerLabel.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+ResetTimerLabel.BorderSizePixel = 0
+ResetTimerLabel.Text = "Reset in: 10:00"
+ResetTimerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+ResetTimerLabel.Font = Enum.Font.GothamBold
+ResetTimerLabel.TextSize = 11
+ResetTimerLabel.Parent = MainFrame
+Instance.new("UICorner", ResetTimerLabel).CornerRadius = UDim.new(0, 4)
+
+local ResetMinusBtn = Instance.new("TextButton")
+ResetMinusBtn.Size = UDim2.new(0, 24, 0, 20)
+ResetMinusBtn.Position = UDim2.new(1, -56, 0, 52)
+ResetMinusBtn.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+ResetMinusBtn.Text = "-"
+ResetMinusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ResetMinusBtn.Font = Enum.Font.GothamBold
+ResetMinusBtn.TextSize = 14
+ResetMinusBtn.Parent = MainFrame
+Instance.new("UICorner", ResetMinusBtn).CornerRadius = UDim.new(0, 4)
+
+local ResetPlusBtn = Instance.new("TextButton")
+ResetPlusBtn.Size = UDim2.new(0, 24, 0, 20)
+ResetPlusBtn.Position = UDim2.new(1, -28, 0, 52)
+ResetPlusBtn.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+ResetPlusBtn.Text = "+"
+ResetPlusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ResetPlusBtn.Font = Enum.Font.GothamBold
+ResetPlusBtn.TextSize = 14
+ResetPlusBtn.Parent = MainFrame
+Instance.new("UICorner", ResetPlusBtn).CornerRadius = UDim.new(0, 4)
+
+local function updateResetTimerLabel()
+    local remaining = math.max(0, math.floor(nextResetTick - tick()))
+    local mins = math.floor(remaining / 60)
+    local secs = remaining % 60
+    if isResetting then
+        ResetTimerLabel.Text = "Auto Reset..."
+    else
+        ResetTimerLabel.Text = string.format("Reset in: %02d:%02d", mins, secs)
+    end
+end
+
+updateResetTimerLabel()
+
+ResetMinusBtn.MouseButton1Click:Connect(function()
+    Config.AutoResetMinutes = math.max(1, Config.AutoResetMinutes - 1)
+    SaveConfig()
+    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
+    updateResetTimerLabel()
+end)
+
+ResetPlusBtn.MouseButton1Click:Connect(function()
+    Config.AutoResetMinutes = Config.AutoResetMinutes + 1
+    SaveConfig()
+    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
+    updateResetTimerLabel()
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        updateResetTimerLabel()
+    end
 end)
 
 do
