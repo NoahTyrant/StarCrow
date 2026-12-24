@@ -835,11 +835,7 @@ PlusBtn.Parent = MainFrame
 Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
 
 updateSpeedLabel = function()
-    if isResetting then
-        TweenSpeedLabel.Text = "Resetting..."
-    else
-        TweenSpeedLabel.Text = "Tween Speed: " .. tostring(Config.TweenSpeed)
-    end
+    TweenSpeedLabel.Text = "Tween Speed: " .. tostring(Config.TweenSpeed)
 end
 
 MinusBtn.MouseButton1Click:Connect(function()
