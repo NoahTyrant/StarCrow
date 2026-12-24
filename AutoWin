@@ -43,8 +43,7 @@ pcall(function()
 end)
 
 local Config = {
-    AutoResetMinutes = 10,
-    TpWinMinutes = 0
+    WinTimeMinutes = 0
 }
 
 local SAVE_FOLDER = "StarCrowHub"
@@ -74,7 +73,6 @@ LoadConfig()
 
 local isResetting = false
 local scriptStartTick = tick()
-local nextResetTick = tick() + (Config.AutoResetMinutes * 60)
 
 local function forceResetUntilDead()
     isResetting = true
@@ -116,26 +114,16 @@ local function forceResetUntilDead()
     isResetting = false
 end
 
-local function executeResetCycle(count)
-    local totalResets = count or 3
+local function resetForever()
     isResetting = true
-    for i = 1, totalResets do
-        forceResetUntilDead()
-        if i < totalResets then
-            task.wait(1.5)
-        end
+    while true do
+        pcall(function()
+            local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
+            Remotes.Reset.fireServer()
+        end)
+        task.wait(0.5)
     end
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    isResetting = false
 end
-
-task.spawn(function()
-    while task.wait(1) do
-        if not isResetting and tick() >= nextResetTick then
-            executeResetCycle(3)
-        end
-    end
-end)
 
 pcall(function()
     if getconnections then
@@ -569,7 +557,7 @@ task.spawn(function()
 end)
 
 local statusText = "Init"
-local tpWinWaitStartTick = nil
+local winTimeStartTick = nil
 local relicCountdown = nil
 
 local FloatGui = Instance.new("ScreenGui")
@@ -681,66 +669,39 @@ local function createTimerRow(layoutOrder, initialText)
     return label, minusBtn, plusBtn
 end
 
-local ResetTimerLabel, MinusBtn, PlusBtn = createTimerRow(3, "Reset in: 10:00")
-local TpWinTimerLabel, TpWinMinusBtn, TpWinPlusBtn = createTimerRow(4, "TP Win: 0s")
+local WinTimeLabel, WinTimeMinusBtn, WinTimePlusBtn = createTimerRow(3, "Win Time: 0s")
 
-local function updateTimerLabel()
-    local remaining = math.max(0, math.floor(nextResetTick - tick()))
-    local mins = math.floor(remaining / 60)
-    local secs = remaining % 60
-    if isResetting then
-        ResetTimerLabel.Text = "Auto Reset..."
-    else
-        ResetTimerLabel.Text = string.format("Reset in: %02d:%02d", mins, secs)
-    end
-end
-
-local function updateTpWinLabel()
-    if tpWinWaitStartTick then
-        local remaining = math.max(0, math.floor((tpWinWaitStartTick + Config.TpWinMinutes * 60) - tick()))
-        if Config.TpWinMinutes <= 0 or remaining <= 0 then
-            TpWinTimerLabel.Text = "TP Win: 0s"
+local function updateWinTimeLabel()
+    if winTimeStartTick then
+        local remaining = math.max(0, math.floor((winTimeStartTick + Config.WinTimeMinutes * 60) - tick()))
+        if Config.WinTimeMinutes <= 0 or remaining <= 0 then
+            WinTimeLabel.Text = "Win Time: 0s"
         else
             local mins = math.floor(remaining / 60)
             local secs = remaining % 60
-            TpWinTimerLabel.Text = string.format("TP Win: %02d:%02d", mins, secs)
+            WinTimeLabel.Text = string.format("Win Time: %02d:%02d", mins, secs)
         end
     else
-        if Config.TpWinMinutes <= 0 then
-            TpWinTimerLabel.Text = "TP Win: 0s"
+        if Config.WinTimeMinutes <= 0 then
+            WinTimeLabel.Text = "Win Time: 0s"
         else
-            TpWinTimerLabel.Text = string.format("TP Win: %02d:00", Config.TpWinMinutes)
+            WinTimeLabel.Text = string.format("Win Time: %02d:00", Config.WinTimeMinutes)
         end
     end
 end
 
-updateTimerLabel()
-updateTpWinLabel()
+updateWinTimeLabel()
 
-MinusBtn.MouseButton1Click:Connect(function()
-    Config.AutoResetMinutes = math.max(1, Config.AutoResetMinutes - 1)
+WinTimeMinusBtn.MouseButton1Click:Connect(function()
+    Config.WinTimeMinutes = math.max(0, Config.WinTimeMinutes - 1)
     SaveConfig()
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    updateTimerLabel()
+    updateWinTimeLabel()
 end)
 
-PlusBtn.MouseButton1Click:Connect(function()
-    Config.AutoResetMinutes = Config.AutoResetMinutes + 1
+WinTimePlusBtn.MouseButton1Click:Connect(function()
+    Config.WinTimeMinutes = Config.WinTimeMinutes + 1
     SaveConfig()
-    nextResetTick = tick() + (Config.AutoResetMinutes * 60)
-    updateTimerLabel()
-end)
-
-TpWinMinusBtn.MouseButton1Click:Connect(function()
-    Config.TpWinMinutes = math.max(0, Config.TpWinMinutes - 1)
-    SaveConfig()
-    updateTpWinLabel()
-end)
-
-TpWinPlusBtn.MouseButton1Click:Connect(function()
-    Config.TpWinMinutes = Config.TpWinMinutes + 1
-    SaveConfig()
-    updateTpWinLabel()
+    updateWinTimeLabel()
 end)
 
 task.spawn(function()
@@ -748,6 +709,8 @@ task.spawn(function()
         task.wait(0.2)
         if not isPlayerAlive() then
             StatusLabel.Text = "Status: Died"
+        elseif statusText == "NocturneCastellan" then
+            StatusLabel.Text = "Status: " .. statusText
         elseif relicCountdown ~= nil then
             local rem = math.max(0, math.floor(relicCountdown))
             if statusText ~= "" then
@@ -758,8 +721,7 @@ task.spawn(function()
         else
             StatusLabel.Text = "Status: " .. statusText
         end
-        updateTimerLabel()
-        updateTpWinLabel()
+        updateWinTimeLabel()
     end
 end)
 
@@ -818,7 +780,7 @@ local function killBossIfAlive(boss, restoreStatus)
     if not boss then return end
     statusText = "NocturneCastellan"
     while isPlayerAlive() and boss.Parent do
-        if tpWinWaitStartTick and (tpWinWaitStartTick + Config.TpWinMinutes * 60) - tick() <= 0 then
+        if winTimeStartTick and (winTimeStartTick + Config.WinTimeMinutes * 60) - tick() <= 0 then
             break
         end
         local hum = boss:FindFirstChildOfClass("Humanoid")
@@ -835,6 +797,19 @@ task.spawn(function()
     while not isPlayerAlive() or not (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")) do
         task.wait(0.1)
     end
+    if Config.WinTimeMinutes > 0 then
+        winTimeStartTick = tick()
+        statusText = "Waiting Win Time"
+        while isPlayerAlive() do
+            if (winTimeStartTick + Config.WinTimeMinutes * 60) - tick() <= 0 then
+                break
+            end
+            task.wait(0.2)
+        end
+        winTimeStartTick = nil
+        if not isPlayerAlive() then return end
+    end
+
     statusText = "Teleporting..."
     local initialCF = CFrame.new(1.50, 127.61, 46969.94, 1.00, 0.00, 0.03, -0.00, 1.00, -0.07, -0.03, 0.07, 1.00)
     requestStreamTeleport(initialCF)
@@ -881,16 +856,28 @@ task.spawn(function()
 
     local targetCountdown = 180
     local timerStart = tick()
+    local stuck179Tick = nil
     while true do
         if not isPlayerAlive() then return end
         local partTime = getPartCountdown()
         if partTime then
             targetCountdown = partTime
             timerStart = tick()
+            if math.floor(partTime) == 179 then
+                if not stuck179Tick then
+                    stuck179Tick = tick()
+                elseif tick() - stuck179Tick >= 5 then
+                    resetForever()
+                    return
+                end
+            else
+                stuck179Tick = nil
+            end
         else
             local elapsed = tick() - timerStart
             targetCountdown = math.max(0, targetCountdown - elapsed)
             timerStart = tick()
+            stuck179Tick = nil
         end
 
         relicCountdown = targetCountdown
@@ -902,20 +889,6 @@ task.spawn(function()
 
         killBossIfAlive(findNocturneCastellan(), "")
         task.wait(0.2)
-    end
-
-    if Config.TpWinMinutes > 0 then
-        tpWinWaitStartTick = tick()
-        statusText = "Waiting TP Win"
-        while isPlayerAlive() do
-            if (tpWinWaitStartTick + Config.TpWinMinutes * 60) - tick() <= 0 then
-                break
-            end
-            killBossIfAlive(findNocturneCastellan(), "Waiting TP Win")
-            task.wait(0.2)
-        end
-        tpWinWaitStartTick = nil
-        if not isPlayerAlive() then return end
     end
 
     statusText = "Win"
