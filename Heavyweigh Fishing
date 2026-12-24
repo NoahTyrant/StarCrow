@@ -2774,7 +2774,9 @@ local function StepUltraMiniGame()
 			local hits = tonumber(tm.Hits) or 0
 			local need = tonumber(tm.Need) or 10
 			local lastClick = tonumber(tm.LastClick) or 0
-			if hits < need and (now - lastClick) >= 0.04 and (now - ultraTimingLastHit) >= 0.07 then
+			local minHitCd = hits < need and 0.07 or 0.2
+			local lastClickOk = lastClick <= 0 or (now - lastClick) < 0 or (now - lastClick) >= 0.04
+			if lastClickOk and (now - ultraTimingLastHit) >= minHitCd then
 				local period = tonumber(tm.Period) or 0
 				local speed = tonumber(tm.Speed) or 0
 				local travel = tonumber(tm.Travel) or 0
@@ -2805,53 +2807,51 @@ local function StepUltraMiniGame()
 					doneHits = true
 				end
 			end
-			if not doneHits then
-				local bar = ultraBar:FindFirstChild("Bar")
-				local hitbox = ultraBar:FindFirstChild("Hitbox")
-				if bar and hitbox then
-					local barW = bar.Size.X.Scale
-					local barCenter = bar.Position.X.Scale + barW * (0.5 - bar.AnchorPoint.X)
-					local hbW = hitbox.Size.X.Scale
-					local hbLeft = hitbox.Position.X.Scale - hbW * hitbox.AnchorPoint.X
-					local lo = barW * 0.5
-					local hi = 1 - barW * 0.5
-					local travel = math.max(hi - lo, 0.0001)
-					local speed = exactTimingSpeed > 0 and exactTimingSpeed or 1.25
-					local period = 2 * travel / speed
-					local lead = 1 / 60
+			local bar = ultraBar:FindFirstChild("Bar")
+			local hitbox = ultraBar:FindFirstChild("Hitbox")
+			if bar and hitbox then
+				local barW = bar.Size.X.Scale
+				local barCenter = bar.Position.X.Scale + barW * (0.5 - bar.AnchorPoint.X)
+				local hbW = hitbox.Size.X.Scale
+				local hbLeft = hitbox.Position.X.Scale - hbW * hitbox.AnchorPoint.X
+				local lo = barW * 0.5
+				local hi = 1 - barW * 0.5
+				local travel = math.max(hi - lo, 0.0001)
+				local speed = exactTimingSpeed > 0 and exactTimingSpeed or 1.25
+				local period = 2 * travel / speed
+				local lead = 1 / 60
 
-					if ultraTimingPrevT > 0 and math.abs(barCenter - ultraTimingPrevX) > 0.0003 and (now - ultraTimingPrevT) < 0.12 then
-						local d = math.clamp(barCenter - lo, 0, travel)
-						local t0A = (now + lead) - (d / speed)
-						local t0B = (now + lead) - ((2 * travel - d) / speed)
-						local predA = TriBarPosAt(ultraTimingPrevT + lead, t0A, period, speed, travel, lo)
-						local predB = TriBarPosAt(ultraTimingPrevT + lead, t0B, period, speed, travel, lo)
-						local errA = math.abs(predA - ultraTimingPrevX)
-						local errB = math.abs(predB - ultraTimingPrevX)
-						if math.min(errA, errB) < 0.025 then
-							solvedT0 = (errA <= errB) and t0A or t0B
-						end
+				if ultraTimingPrevT > 0 and math.abs(barCenter - ultraTimingPrevX) > 0.0003 and (now - ultraTimingPrevT) < 0.12 then
+					local d = math.clamp(barCenter - lo, 0, travel)
+					local t0A = (now + lead) - (d / speed)
+					local t0B = (now + lead) - ((2 * travel - d) / speed)
+					local predA = TriBarPosAt(ultraTimingPrevT + lead, t0A, period, speed, travel, lo)
+					local predB = TriBarPosAt(ultraTimingPrevT + lead, t0B, period, speed, travel, lo)
+					local errA = math.abs(predA - ultraTimingPrevX)
+					local errB = math.abs(predB - ultraTimingPrevX)
+					if math.min(errA, errB) < 0.025 then
+						solvedT0 = (errA <= errB) and t0A or t0B
 					end
-					if math.abs(barCenter - ultraTimingPrevX) > 0.0001 or ultraTimingPrevT == 0 then
-						ultraTimingPrevT = now
-						ultraTimingPrevX = barCenter
-					end
+				end
+				if math.abs(barCenter - ultraTimingPrevX) > 0.0001 or ultraTimingPrevT == 0 then
+					ultraTimingPrevT = now
+					ultraTimingPrevX = barCenter
+				end
 
-					if solvedT0 then
-						local evalClock = now + ultraFrameDt - 0.025
-						local curX = TriBarPosAt(evalClock, solvedT0, period, speed, travel, lo)
-						local nextX = TriBarPosAt(evalClock + ultraFrameDt, solvedT0, period, speed, travel, lo)
-						local center = hbLeft + hbW * 0.5
-						local distNow = math.abs(curX - center)
-						local distNext = math.abs(nextX - center)
-						local hbChanged = math.abs(hbLeft - ultraTimingLastHb) > 0.001
-						local canClick = (hbChanged and (now - ultraTimingLastHit) >= 0.08)
-							or ((now - ultraTimingLastHit) >= 0.25)
-						if canClick and distNow <= (hbW * 0.44) and (distNow <= (hbW * 0.18) or distNow <= distNext) then
-							ultraTimingLastHit = now
-							ultraTimingLastHb = hbLeft
-							FireTimingPress(nil, nil)
-						end
+				if solvedT0 then
+					local evalClock = now + ultraFrameDt - 0.025
+					local curX = TriBarPosAt(evalClock, solvedT0, period, speed, travel, lo)
+					local nextX = TriBarPosAt(evalClock + ultraFrameDt, solvedT0, period, speed, travel, lo)
+					local center = hbLeft + hbW * 0.5
+					local distNow = math.abs(curX - center)
+					local distNext = math.abs(nextX - center)
+					local hbChanged = math.abs(hbLeft - ultraTimingLastHb) > 0.001
+					local canClick = doneHits and ((now - ultraTimingLastHit) >= 0.25)
+						or (not doneHits and ((hbChanged and (now - ultraTimingLastHit) >= 0.08) or ((now - ultraTimingLastHit) >= 0.25)))
+					if canClick and distNow <= (hbW * 0.44) and (distNow <= (hbW * 0.18) or distNow <= distNext) then
+						ultraTimingLastHit = now
+						ultraTimingLastHb = hbLeft
+						FireTimingPress(nil, nil)
 					end
 				end
 			end
@@ -2872,19 +2872,19 @@ local function StepUltraMiniGame()
 			local last = tonumber(ck.Last) or 0
 			local cd = tonumber(ck.Cooldown) or 0.1
 			local endAt = tonumber(ck.EndAt) or 0
-			if count < need and now <= endAt then
+			local safeCd = math.max(cd, 0.06)
+			if count < need and endAt > 0 and now <= endAt then
 				local remainTime = endAt - now
 				local remainClicks = need - count
-				local safeCd = (remainTime > remainClicks * (cd + 0.032) + 0.8) and (cd + 0.028) or cd
-				if (now - last) >= safeCd and (now - ultraBlockLastClick) >= math.max(safeCd * 0.9, 0.04) then
-					ultraBlockLastClick = now
-					FireBlockPress(trialState, trialInputFn)
-				end
+				safeCd = (remainTime > remainClicks * (cd + 0.032) + 0.8) and (cd + 0.028) or cd
+			end
+			local lastOk = last <= 0 or (now - last) < 0 or (now - last) >= safeCd
+			if lastOk and (now - ultraBlockLastClick) >= math.max(safeCd * 0.9, 0.04) then
+				ultraBlockLastClick = now
+				FireBlockPress(trialState, trialInputFn)
 			end
 		else
-			local chargeLbl = clickBtn:FindFirstChild("Charge")
-			local chargeTxt = chargeLbl and tostring(chargeLbl.Text or "") or ""
-			if chargeTxt ~= "100%" and (now - ultraBlockLastClick) >= 0.06 then
+			if (now - ultraBlockLastClick) >= 0.06 then
 				ultraBlockLastClick = now
 				FireBlockPress(nil, nil)
 			end
