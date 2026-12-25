@@ -354,6 +354,7 @@ end
 
 local IsCheckingSacredBeast = false
 local isWhiteTigerJiaolongReady = false
+local isWhiteTigerJiaolongOutOfBait = false
 local SharedGetOwnedBaitByName, SharedGetEquippedBaitName, SharedGetSlot2Quantity
 local IsGivingEventFish = false
 local HasPendingEventFish
@@ -1394,7 +1395,7 @@ function BossState.SyncFightState(char, isMinigame)
 	local now = os.clock()
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
-	local tigerOn = (Config.AutoWhiteTigerTrial == true or Config.AutoWhiteTigerJiaolong == true)
+	local tigerOn = (Config.AutoWhiteTigerTrial == true or (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait))
 	local wrathfulOn = Config.AutoWrathfulTrial == true
 	local c = char or cachedChar or LocalPlayer.Character
 	local isFishingAttr = c and c:GetAttribute("Fishing") == true
@@ -1472,7 +1473,7 @@ function BossState.IsPriorityActive(char, isMinigame)
 	end
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
-	local tigerOn = (Config.AutoWhiteTigerTrial == true or Config.AutoWhiteTigerJiaolong == true)
+	local tigerOn = (Config.AutoWhiteTigerTrial == true or (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait))
 	local wrathfulOn = Config.AutoWrathfulTrial == true
 	if not enzoOn and not longOn and not tigerOn and not wrathfulOn then
 		return false
@@ -3182,7 +3183,7 @@ local function CheckBossCooldownText(text)
 					BossState.inFight = false
 					BossState.activeTarget = nil
 				end
-				if Config.AutoWhiteTigerTrial == true or Config.AutoWhiteTigerJiaolong == true then
+				if Config.AutoWhiteTigerTrial == true or (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait) then
 					NotifyBossCooldown("White Tiger", sec, BossState.whiteTigerCooldownUntil, false)
 				end
 			end
@@ -3236,7 +3237,7 @@ local function CheckBossCooldownText(text)
 			BossState.pendingUntil = 0
 			BossState.lastActionTick = 0
 		end
-		if Config.AutoWhiteTigerTrial == true or Config.AutoWhiteTigerJiaolong == true then
+		if Config.AutoWhiteTigerTrial == true or (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait) then
 			BossState.NotifyMissingWhiteTiger(false)
 		end
 	end
@@ -3448,7 +3449,7 @@ local function StepAutoBoss(char, isMinigame)
 
 	local enzoOn = Config.AutoBoss == true
 	local longOn = Config.AutoSecretBoss == true
-	local tigerOn = (Config.AutoWhiteTigerTrial == true or Config.AutoWhiteTigerJiaolong == true)
+	local tigerOn = (Config.AutoWhiteTigerTrial == true or (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait))
 	local wrathfulOn = Config.AutoWrathfulTrial == true
 	if not enzoOn and not longOn and not tigerOn and not wrathfulOn then
 		return
@@ -3571,7 +3572,7 @@ local function StepAutoBoss(char, isMinigame)
 	end
 
 	if targetBoss == "White Tiger" then
-		if (Config.AutoWhiteTigerTrial ~= true and Config.AutoWhiteTigerJiaolong ~= true) or not BossState.HasWhiteTigerItem() or now < BossState.whiteTigerCooldownUntil or BossState.IsInTrial() or c:GetAttribute("Fishing") == true or isMinigame then
+		if (Config.AutoWhiteTigerTrial ~= true and not (Config.AutoWhiteTigerJiaolong == true and isWhiteTigerJiaolongOutOfBait)) or not BossState.HasWhiteTigerItem() or now < BossState.whiteTigerCooldownUntil or BossState.IsInTrial() or c:GetAttribute("Fishing") == true or isMinigame then
 			return
 		end
 		BossState.pendingTarget = "White Tiger"
@@ -9429,6 +9430,7 @@ end);
 	local function StepAutoWhiteTigerJiaolong()
 		if not Config.AutoWhiteTigerJiaolong then
 			isWhiteTigerJiaolongReady = false
+			isWhiteTigerJiaolongOutOfBait = false
 			return
 		end
 		local island1CF = IslandFarmPositions["Beginning Isle"]
@@ -9452,6 +9454,7 @@ end);
 		if IsWhiteTigerBaitEquipped() then
 			notifiedMissingWhiteTigerBait = false
 			isWhiteTigerJiaolongReady = true
+			isWhiteTigerJiaolongOutOfBait = false
 			return
 		end
 		local ownedBait, ownedCount = nil, 0
@@ -9498,8 +9501,10 @@ end);
 				end
 			end
 			isWhiteTigerJiaolongReady = true
+			isWhiteTigerJiaolongOutOfBait = false
 		else
 			isWhiteTigerJiaolongReady = false
+			isWhiteTigerJiaolongOutOfBait = true
 			if not notifiedMissingWhiteTigerBait then
 				notifiedMissingWhiteTigerBait = true
 				pcall(function()
@@ -9521,10 +9526,12 @@ end);
 			SaveConfig()
 			if Value then
 				notifiedMissingWhiteTigerBait = false
+				isWhiteTigerJiaolongOutOfBait = false
 				BossState.notifiedMissingWhiteTiger = false
 				task.spawn(StepAutoWhiteTigerJiaolong)
 			else
 				isWhiteTigerJiaolongReady = false
+				isWhiteTigerJiaolongOutOfBait = false
 			end
 		end,
 	})
@@ -9543,6 +9550,7 @@ end);
 				StepAutoWhiteTigerJiaolong()
 			else
 				isWhiteTigerJiaolongReady = false
+				isWhiteTigerJiaolongOutOfBait = false
 			end
 			task.wait(1)
 		end
