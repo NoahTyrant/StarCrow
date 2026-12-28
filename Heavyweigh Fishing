@@ -6781,6 +6781,17 @@ local StepAutoGiveEventFish
 				local chooseEv = ChooseDialogueOption or (Events and Events:FindFirstChild("ChooseDialogueOption")) or game:GetService("ReplicatedStorage"):WaitForChild("Events", 9e9):WaitForChild("ChooseDialogueOption", 9e9)
 				chooseEv:FireServer(unpack(args))
 			end)
+			task.delay(0.25, function()
+				pcall(function()
+					local pg = LocalPlayer:FindFirstChild("PlayerGui")
+					local mg = pg and pg:FindFirstChild("MainGui")
+					local menu = mg and mg:FindFirstChild("Menu")
+					local dialogue = menu and menu:FindFirstChild("Dialogue")
+					if dialogue and dialogue.Visible then
+						dialogue.Visible = false
+					end
+				end)
+			end)
 		end
 	end
 end)()
