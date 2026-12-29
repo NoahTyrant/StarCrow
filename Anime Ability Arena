@@ -19,11 +19,11 @@ local Config = {
     AutoAttack = false,
     AttackPosition = "Under",
     AttackDistance = 7,
+    AttackSpeed = 0.01,
     ClickKillPlayer = false,
     TargetKill = false,
     TargetPlayer = "",
     FastAttack = false,
-    AntiRagdoll = false,
     AntiVoid = false,
     DashNoCooldown = false,
     WalkSpeedEnabled = false,
@@ -230,10 +230,6 @@ local function isCombatActive()
     return Config.AutoKill or Config.TargetKill or singleTargetChar ~= nil
 end
 
-local function isAntiRagdollActive()
-    return Config.AntiRagdoll or Config.AutoKill or Config.ClickKillPlayer
-end
-
 local function isAntiVoidActive()
     return Config.AntiVoid or Config.AutoKill or Config.ClickKillPlayer
 end
@@ -325,7 +321,7 @@ local function doAttack(aid)
     aid = aid or getPrimaryAbilityId()
     if not (aid and AbilityControllerMod) then return end
     local now = os.clock()
-    local interval = Config.FastAttack and ATTACK_INTERVAL or 0.35
+    local interval = Config.FastAttack and (Config.AttackSpeed or ATTACK_INTERVAL) or 0.35
     if now - lastAttackTick < interval then return end
     lastAttackTick = now
     pcall(function()
@@ -588,41 +584,26 @@ pcall(function()
 
         local oldIsRagdolled = RagdollUtil.IsRagdolled
         RagdollUtil.IsRagdolled = function(char)
-            if isAntiRagdollActive() and char == LocalPlayer.Character then
-                return false
-            end
             return oldIsRagdolled(char)
         end
 
         local oldIsIncapacitated = RagdollUtil.IsIncapacitated
         RagdollUtil.IsIncapacitated = function(char)
-            if isAntiRagdollActive() and char == LocalPlayer.Character then
-                return false
-            end
             return oldIsIncapacitated(char)
         end
 
         local oldSetState = RagdollUtil.SetState
         RagdollUtil.SetState = function(char, state)
-            if isAntiRagdollActive() and char == LocalPlayer.Character and state == "Ragdoll" then
-                return oldSetState(char, "None")
-            end
             return oldSetState(char, state)
         end
 
         local oldAttempt = RagdollCancelCtrl.Attempt
         RagdollCancelCtrl.Attempt = function(...)
-            if isAntiRagdollActive() then
-                pcall(function()
-                    Network.Combat.packets.RagdollCancel.send({ Active = true })
-                end)
-                return true
-            end
             return oldAttempt(...)
         end
 
         CollectionService:GetInstanceAddedSignal("BG_RagdollActive"):Connect(function(char)
-            if isAntiRagdollActive() and char == LocalPlayer.Character then
+            if false then
                 task.defer(function()
                     CollectionService:RemoveTag(char, "BG_RagdollActive")
                     local hum = char:FindFirstChildOfClass("Humanoid")
@@ -736,13 +717,6 @@ RunService.Heartbeat:Connect(function()
         local hum = char:FindFirstChildOfClass("Humanoid")
         local hrp = char:FindFirstChild("HumanoidRootPart")
         if hum and hrp and hum.Health > 0 then
-            if isAntiRagdollActive() then
-                if hum.PlatformStand then
-                    hum.PlatformStand = false
-                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-                end
-            end
-
             if isAntiVoidActive() and not isInsideLobby(hrp) and not voidTPActive then
                 local fallenHeight = workspace.FallenPartsDestroyHeight or -500
                 if hrp.Position.Y <= 323.52 or hrp.Position.Y < fallenHeight + 60 then
@@ -885,6 +859,13 @@ getAutoAttackTarget = function(customRange)
 end
 
 local function executeAttackUnder(target)
+    if Config.AutoKill or Config.ClickKillPlayer or Config.TargetKill then
+        local cam = workspace.CurrentCamera
+        local tHum = target and target:FindFirstChildOfClass("Humanoid")
+        if cam and tHum then
+            cam.CameraSubject = tHum
+        end
+    end
     if not target then return end
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1052,6 +1033,18 @@ task.spawn(function()
             local tHrp = singleTargetChar:FindFirstChild("HumanoidRootPart")
             if not singleTargetChar.Parent or not tHum or not tHrp or tHum.Health <= 0 or isInsideLobby(tHrp) then
                 singleTargetChar = nil
+                local cam = workspace.CurrentCamera
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if cam and hum then
+                    cam.CameraSubject = hum
+                end
+                if hrp then
+                    hrp.CFrame = voidTargetCF
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end
             else
                 executeAttackUnder(singleTargetChar)
             end
@@ -1137,11 +1130,23 @@ local function updateESP()
                 local chams = char:FindFirstChild("StarCrowChams")
 
                 if hum.Health > 0 then
+                    local col = player.Team and player.TeamColor.Color or Color3.fromRGB(255, 255, 255)
+                    if not chams then
+                        chams = Instance.new("Highlight")
+                        chams.Name = "StarCrowChams"
+                        chams.FillTransparency = 1
+                        chams.OutlineTransparency = 0
+                        chams.OutlineColor = col
+                        chams.Adornee = char
+                        chams.Parent = char
+                    else
+                        chams.OutlineColor = col
+                    end
                     if not esp then
                         esp = Instance.new("BillboardGui")
                         esp.Name = "StarCrowESP"
                         esp.Adornee = head
-                        esp.Size = UDim2.new(0, 240, 0, 40)
+                        esp.Size = UDim2.new(0, 150, 0, 40)
                         esp.StudsOffset = Vector3.new(0, 2.5, 0)
                         esp.AlwaysOnTop = true
                         esp.MaxDistance = math.huge
@@ -1153,42 +1158,16 @@ local function updateESP()
                         text.TextScaled = false
                         text.TextSize = 13
                         text.Font = Enum.Font.GothamBold
-                        text.TextColor3 = Color3.fromRGB(255, 255, 255)
+                        text.TextColor3 = col
                         text.TextStrokeTransparency = 0
                         text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-                        text.RichText = true
-                        text.TextXAlignment = Enum.TextXAlignment.Center
                         esp.Parent = head
                     end
-                    
-                    local teamColor = Color3.fromRGB(255, 255, 255)
-                    if player.Team and player.Team.TeamColor then
-                        teamColor = player.Team.TeamColor.Color
-                    end
-                    local nameHex = string.format("#%02x%02x%02x", math.floor(teamColor.R * 255), math.floor(teamColor.G * 255), math.floor(teamColor.B * 255))
-                    
-                    local nameStr = string.format('<font color="%s">%s</font>', nameHex, player.DisplayName)
-                    local hp = math.floor(hum.Health)
-                    local hpPercent = hum.MaxHealth > 0 and (hum.Health / hum.MaxHealth) * 100 or 0
-                    local hpColor = hpPercent > 60 and "#00ff00" or hpPercent > 30 and "#ffaa00" or "#ff3300"
-                    local fullText = nameStr .. "\n" .. string.format('<font color="%s">%d HP</font>', hpColor, hp)
-                    
-                    if esp.NameText.Text ~= fullText then
-                        esp.NameText.Text = fullText
-                    end
-                    
-                    if not chams then
-                        chams = Instance.new("Highlight")
-                        chams.Name = "StarCrowChams"
-                        chams.FillColor = teamColor
-                        chams.OutlineColor = teamColor
-                        chams.FillTransparency = 0.7
-                        chams.OutlineTransparency = 0
-                        chams.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                        chams.Parent = char
-                    elseif chams.FillColor ~= teamColor then
-                        chams.FillColor = teamColor
-                        chams.OutlineColor = teamColor
+                    local lbl = esp:FindFirstChild("NameText")
+                    if lbl then
+                        lbl.TextColor3 = col
+                        local pct = hum.MaxHealth > 0 and math.clamp(math.floor((hum.Health / hum.MaxHealth) * 100 + 0.5), 0, 100) or 0
+                        lbl.Text = string.format("%s [%d%%]", player.Name, pct)
                     end
                 else
                     if esp then esp:Destroy() end
@@ -1203,7 +1182,7 @@ local espThrottle = 0
 RunService.RenderStepped:Connect(function(dt)
     if not Config.ESPEnabled then return end
     espThrottle = espThrottle + dt
-    if espThrottle < 0.1 then return end
+    if espThrottle < 0.4 then return end
     espThrottle = 0
     updateESP()
 end)
@@ -1772,7 +1751,7 @@ local Tabs = {
 Tabs.Main:AddSection("Combat")
 
 Tabs.Main:AddToggle("AutoKillToggle", {
-    Title = "Auto Kill",
+    Title = "Auto Farm",
     Default = Config.AutoKill,
     Callback = function(Value)
         Config.AutoKill = Value
@@ -1785,39 +1764,19 @@ Tabs.Main:AddToggle("AutoKillToggle", {
             end
         else
             currentAutoKillChar = nil
+            local cam = workspace.CurrentCamera
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if cam and hum then
+                cam.CameraSubject = hum
+            end
+            if hrp then
+                hrp.CFrame = voidTargetCF
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end
         end
-        SaveConfig()
-    end
-})
-
-Tabs.Main:AddToggle("AutoAttackToggle", {
-    Title = "Auto Attack",
-    Default = Config.AutoAttack,
-    Callback = function(Value)
-        Config.AutoAttack = Value
-        SaveConfig()
-    end
-})
-
-Tabs.Main:AddDropdown("MethodAttackDropdown", {
-    Title = "Method Attack",
-    Values = {"Above", "Under", "Behind"},
-    Default = Config.AttackPosition or "Under",
-    Multi = false,
-    Callback = function(Value)
-        Config.AttackPosition = Value or "Under"
-        SaveConfig()
-    end
-})
-
-Tabs.Main:AddSlider("AttackDistanceSlider", {
-    Title = "Distance",
-    Default = Config.AttackDistance or 7,
-    Min = 1,
-    Max = 9,
-    Rounding = 1,
-    Callback = function(Value)
-        Config.AttackDistance = Value
         SaveConfig()
     end
 })
@@ -1890,6 +1849,19 @@ Tabs.Main:AddToggle("TargetKillToggle", {
             if targetPlr and targetPlr.Character then
                 executeAttackUnder(targetPlr.Character)
             end
+        elseif not Value then
+            local cam = workspace.CurrentCamera
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if cam and hum then
+                cam.CameraSubject = hum
+            end
+            if hrp then
+                hrp.CFrame = voidTargetCF
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end
         end
         SaveConfig()
     end
@@ -1956,15 +1928,6 @@ Tabs.Player:AddToggle("InfJumpToggle", {
 
 Tabs.Player:AddSection("Defense")
 
-Tabs.Player:AddToggle("AntiRagdollToggle", {
-    Title = "Anti Ragdoll",
-    Default = Config.AntiRagdoll,
-    Callback = function(Value)
-        Config.AntiRagdoll = Value
-        SaveConfig()
-    end
-})
-
 Tabs.Player:AddToggle("AntiVoidToggle", {
     Title = "Anti Void",
     Default = Config.AntiVoid,
@@ -1985,6 +1948,43 @@ Tabs.ESP:AddToggle("ESPPlayersToggle", {
         if not Value then
             clearPlayerESP()
         end
+    end
+})
+
+Tabs.Settings:AddSection("Attack Settings")
+
+Tabs.Settings:AddDropdown("MethodAttackDropdown", {
+    Title = "Method Attack",
+    Values = {"Above", "Under", "Behind"},
+    Default = Config.AttackPosition or "Under",
+    Multi = false,
+    Callback = function(Value)
+        Config.AttackPosition = Value or "Under"
+        SaveConfig()
+    end
+})
+
+Tabs.Settings:AddSlider("AttackDistanceSlider", {
+    Title = "Distance",
+    Default = Config.AttackDistance or 7,
+    Min = 1,
+    Max = 9,
+    Rounding = 1,
+    Callback = function(Value)
+        Config.AttackDistance = Value
+        SaveConfig()
+    end
+})
+
+Tabs.Settings:AddSlider("AttackSpeedSlider", {
+    Title = "Attack Delay",
+    Default = Config.AttackSpeed or 0.01,
+    Min = 0.01,
+    Max = 0.5,
+    Rounding = 2,
+    Callback = function(Value)
+        Config.AttackSpeed = Value
+        SaveConfig()
     end
 })
 
