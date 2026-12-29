@@ -29,6 +29,8 @@ local Config = {
     TargetKill = false,
     TargetPlayer = "",
     FastAttack = false,
+    SilentAim = false,
+    AntiRagdoll = false,
     AntiVoid = false,
     DashNoCooldown = false,
     WalkSpeedEnabled = false,
@@ -239,6 +241,10 @@ end
 
 local function isCombatActive()
     return Config.AutoKill or Config.TargetKill or singleTargetChar ~= nil
+end
+
+local function isAntiRagdollActive()
+    return Config.AntiRagdoll or Config.AutoKill or Config.ClickKillPlayer
 end
 
 local function isAntiVoidActive()
@@ -595,26 +601,41 @@ pcall(function()
 
         local oldIsRagdolled = RagdollUtil.IsRagdolled
         RagdollUtil.IsRagdolled = function(char)
+            if isAntiRagdollActive() and char == LocalPlayer.Character then
+                return false
+            end
             return oldIsRagdolled(char)
         end
 
         local oldIsIncapacitated = RagdollUtil.IsIncapacitated
         RagdollUtil.IsIncapacitated = function(char)
+            if isAntiRagdollActive() and char == LocalPlayer.Character then
+                return false
+            end
             return oldIsIncapacitated(char)
         end
 
         local oldSetState = RagdollUtil.SetState
         RagdollUtil.SetState = function(char, state)
+            if isAntiRagdollActive() and char == LocalPlayer.Character and (state == "Ragdoll" or state == "Stun") then
+                return oldSetState(char, "None")
+            end
             return oldSetState(char, state)
         end
 
         local oldAttempt = RagdollCancelCtrl.Attempt
         RagdollCancelCtrl.Attempt = function(...)
+            if isAntiRagdollActive() then
+                pcall(function()
+                    Network.Combat.packets.RagdollCancel.send({ Active = true })
+                end)
+                return true
+            end
             return oldAttempt(...)
         end
 
         CollectionService:GetInstanceAddedSignal("BG_RagdollActive"):Connect(function(char)
-            if false then
+            if isAntiRagdollActive() and char == LocalPlayer.Character then
                 task.defer(function()
                     CollectionService:RemoveTag(char, "BG_RagdollActive")
                     local hum = char:FindFirstChildOfClass("Humanoid")
@@ -728,6 +749,18 @@ RunService.Heartbeat:Connect(function()
         local hum = char:FindFirstChildOfClass("Humanoid")
         local hrp = char:FindFirstChild("HumanoidRootPart")
         if hum and hrp and hum.Health > 0 then
+            if isAntiRagdollActive() then
+                for _, obj in ipairs(hrp:GetChildren()) do
+                    if obj:IsA("LinearVelocity") or obj:IsA("BodyVelocity") or obj:IsA("VectorForce") or obj:IsA("BodyForce") then
+                        obj:Destroy()
+                    end
+                end
+                if hum.PlatformStand then
+                    hum.PlatformStand = false
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end
+
             if isAntiVoidActive() and not isInsideLobby(hrp) and not voidTPActive then
                 local fallenHeight = workspace.FallenPartsDestroyHeight or -500
                 if hrp.Position.Y <= 323.52 or hrp.Position.Y < fallenHeight + 60 then
@@ -1812,17 +1845,65 @@ Tabs.Main:AddToggle("FastAttackToggle", {
     end
 })
 
-Tabs.Main:AddToggle("AimlockFloatToggle", {
-    Title = "Aimlock",
-    Default = Config.AimlockFloatVisible,
+Tabs.Main:AddToggle("SilentAimToggle", {
+    Title = "Silent Aim Player",
+    Default = Config.SilentAim,
     Callback = function(Value)
-        Config.AimlockFloatVisible = Value
-        if aimlockFloatBtn then
-            aimlockFloatBtn.Visible = Value
-        end
+        Config.SilentAim = Value
         SaveConfig()
     end
 })
+
+pcall(function()
+    local CombatUtil = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Util"):WaitForChild("CombatUtil"))
+    if CombatUtil and CombatUtil.FlatLook then
+        local function getClosestSilentAim()
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return nil end
+            local bestHrp = nil
+            local bestDist = math.huge
+
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character and p.Character.Parent then
+                    local model = p.Character
+                    local hum = model:FindFirstChildOfClass("Humanoid")
+                    local tHrp = model:FindFirstChild("HumanoidRootPart")
+                    if hum and tHrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(tHrp) then
+                        local d = (tHrp.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            bestHrp = tHrp
+                        end
+                    end
+                end
+            end
+            return bestHrp, hrp
+        end
+        local oldFlatLook = CombatUtil.FlatLook
+        local function flatLookHook(part, ...)
+            if Config.SilentAim then
+                local char = LocalPlayer.Character
+                local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+                if myHrp and (part == nil or part == myHrp) then
+                    local tHrp = getClosestSilentAim()
+                    if tHrp then
+                        local dir = Vector3.new(tHrp.Position.X - myHrp.Position.X, 0, tHrp.Position.Z - myHrp.Position.Z)
+                        if dir.Magnitude > 0.001 then
+                            return dir.Unit
+                        end
+                    end
+                end
+            end
+            return oldFlatLook(part, ...)
+        end
+        if hookfunction then
+            oldFlatLook = hookfunction(oldFlatLook, flatLookHook)
+        else
+            CombatUtil.FlatLook = flatLookHook
+        end
+    end
+end)
 
 Tabs.Main:AddToggle("VoidTPFloatToggle", {
     Title = "Float TP Void",
@@ -1958,6 +2039,15 @@ Tabs.Player:AddToggle("InfJumpToggle", {
 
 Tabs.Player:AddSection("Defense")
 
+Tabs.Player:AddToggle("AntiRagdollToggle", {
+    Title = "Anti Ragdoll",
+    Default = Config.AntiRagdoll,
+    Callback = function(Value)
+        Config.AntiRagdoll = Value
+        SaveConfig()
+    end
+})
+
 Tabs.Player:AddToggle("AntiVoidToggle", {
     Title = "Anti Void",
     Default = Config.AntiVoid,
@@ -2028,19 +2118,6 @@ Tabs.Settings:AddKeybind("ToggleUIKeybind", {
         local keyCode = typeof(NewKey) == "EnumItem" and NewKey or Enum.KeyCode[tostring(NewKey)] or Enum.KeyCode.LeftControl
         minimizeKey = keyCode
         Window.MinimizeKey = keyCode
-    end
-})
-
-Tabs.Settings:AddKeybind("AimlockKeybind", {
-    Title = "Aimlock Keybind",
-    Mode = "Toggle",
-    Default = Config.AimlockKeybind or "T",
-    ChangedCallback = function(NewKey)
-        local keyCode = typeof(NewKey) == "EnumItem" and NewKey or Enum.KeyCode[tostring(NewKey):gsub("Enum%.KeyCode%.", "")]
-        if keyCode then
-            Config.AimlockKeybind = keyCode.Name
-            SaveConfig()
-        end
     end
 })
 
