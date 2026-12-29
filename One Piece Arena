@@ -23,7 +23,7 @@ local Config = {
     AutoKill = false,
     AutoAttack = false,
     AttackPosition = "Under",
-    AttackDistance = 7,
+    AttackDistance = 5,
     AttackSpeed = 0.01,
     ClickKillPlayer = false,
     TargetKill = false,
@@ -895,7 +895,7 @@ getAutoAttackTarget = function(customRange)
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or isInsideLobby(hrp) then return nil end
 
-    local maxRange = customRange or ((tonumber(Config.AttackDistance) or 7) + 5)
+    local maxRange = customRange or ((tonumber(Config.AttackDistance) or 5) + 5)
     local bestTarget = nil
     local bestDist = maxRange
 
@@ -944,7 +944,7 @@ local function executeAttackUnder(target)
     local tHrp = target:FindFirstChild("HumanoidRootPart")
     if tHum and tHrp and tHum.Health > 0 and not isInsideLobby(tHrp) then
         local targetPos = tHrp.Position
-        local dist = tonumber(Config.AttackDistance) or 7
+        local dist = tonumber(Config.AttackDistance) or 5
         if Config.AttackPosition == "Behind" then
             local behindPos = targetPos - (tHrp.CFrame.LookVector * dist)
             hrp.CFrame = CFrame.lookAt(behindPos, targetPos)
@@ -2016,7 +2016,7 @@ Tabs.Settings:AddDropdown("MethodAttackDropdown", {
 
 Tabs.Settings:AddSlider("AttackDistanceSlider", {
     Title = "Distance",
-    Default = Config.AttackDistance or 7,
+    Default = Config.AttackDistance or 5,
     Min = 1,
     Max = 9,
     Rounding = 1,
