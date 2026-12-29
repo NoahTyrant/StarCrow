@@ -1,4 +1,9 @@
-local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Fluent%20Ui"))()
+local fluentSrc = game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Fluent%20Ui")
+fluentSrc = fluentSrc:gsub(
+    "function k%.UpdateTheme%(%)for m,n in next,k%.Registry do for o,p in next,n%.Properties do m%[o%]=k%.GetThemeProperty%(p%)end end for o,p in next,k%.TransparencyMotors do p:setGoal%(j%.Instant%.new%(k%.GetThemeProperty'ElementTransparency'%)%)end end",
+    "function k.UpdateTheme()for m,n in next,k.Registry do for o,p in next,n.Properties do pcall(function()m[o]=k.GetThemeProperty(p)end)end end for o,p in next,k.TransparencyMotors do pcall(function()p:setGoal(j.Instant.new(k.GetThemeProperty'ElementTransparency'))end)end end"
+)
+local Fluent = loadstring(fluentSrc)()
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -18,7 +23,7 @@ local Config = {
     AutoKill = false,
     AutoAttack = false,
     AttackPosition = "Under",
-    AttackDistance = 7,
+    AttackDistance = 5,
     AttackSpeed = 0.01,
     ClickKillPlayer = false,
     TargetKill = false,
@@ -52,6 +57,9 @@ local function SaveConfig()
 end
 
 local function LoadConfig()
+Config.AutoKill = false
+Config.TargetKill = false
+Config.ClickKillPlayer = false
     pcall(function()
         if isfile(SAVE_FILE) then
             local decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
@@ -65,6 +73,9 @@ local function LoadConfig()
 end
 
 LoadConfig()
+Config.AutoKill = false
+Config.TargetKill = false
+Config.ClickKillPlayer = false
 
 LocalPlayer.Idled:Connect(function()
     pcall(function()
@@ -827,7 +838,7 @@ getAutoAttackTarget = function(customRange)
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or isInsideLobby(hrp) then return nil end
 
-    local maxRange = customRange or ((tonumber(Config.AttackDistance) or 7) + 5)
+    local maxRange = customRange or ((tonumber(Config.AttackDistance) or 5) + 5)
     local bestTarget = nil
     local bestDist = maxRange
 
@@ -876,7 +887,7 @@ local function executeAttackUnder(target)
     local tHrp = target:FindFirstChild("HumanoidRootPart")
     if tHum and tHrp and tHum.Health > 0 and not isInsideLobby(tHrp) then
         local targetPos = tHrp.Position
-        local dist = tonumber(Config.AttackDistance) or 7
+        local dist = tonumber(Config.AttackDistance) or 5
         if Config.AttackPosition == "Behind" then
             local behindPos = targetPos - (tHrp.CFrame.LookVector * dist)
             hrp.CFrame = CFrame.lookAt(behindPos, targetPos)
@@ -1049,6 +1060,11 @@ task.spawn(function()
                 executeAttackUnder(singleTargetChar)
             end
         elseif Config.TargetKill and Config.TargetPlayer and Config.TargetPlayer ~= "" then
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            if myHrp and isInsideLobby(myHrp) then
+                clickPlayButton()
+            end
             local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
             if targetPlr and targetPlr.Character then
                 local tHum = targetPlr.Character:FindFirstChildOfClass("Humanoid")
@@ -1741,6 +1757,8 @@ local Window = Fluent:CreateWindow({
     MinimizeKey = Enum.KeyCode.LeftControl
 })
 
+local uiInitialized = false
+
 local Tabs = {
     Main = Window:AddTab({ Title = "Main", Icon = "home" }),
     Player = Window:AddTab({ Title = "Player", Icon = "user" }),
@@ -1755,27 +1773,31 @@ Tabs.Main:AddToggle("AutoKillToggle", {
     Default = Config.AutoKill,
     Callback = function(Value)
         Config.AutoKill = Value
-        if Value then
-            currentAutoKillChar = getAutoKillTarget()
-            if currentAutoKillChar then
-                executeAttackUnder(currentAutoKillChar)
-            else
-                clickPlayButton()
-            end
-        else
-            currentAutoKillChar = nil
-            local cam = workspace.CurrentCamera
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if cam and hum then
-                cam.CameraSubject = hum
-            end
-            if hrp then
-                hrp.CFrame = voidTargetCF
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end
+        if uiInitialized then
+            task.spawn(function()
+                if Value then
+                    currentAutoKillChar = getAutoKillTarget()
+                    if currentAutoKillChar then
+                        executeAttackUnder(currentAutoKillChar)
+                    else
+                        clickPlayButton()
+                    end
+                else
+                    currentAutoKillChar = nil
+                    local cam = workspace.CurrentCamera
+                    local char = LocalPlayer.Character
+                    local hum = char and char:FindFirstChildOfClass("Humanoid")
+                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                    if cam and hum then
+                        cam.CameraSubject = hum
+                    end
+                    if hrp then
+                        hrp.CFrame = voidTargetCF
+                        hrp.AssemblyLinearVelocity = Vector3.zero
+                        hrp.AssemblyAngularVelocity = Vector3.zero
+                    end
+                end
+            end)
         end
         SaveConfig()
     end
@@ -1844,24 +1866,28 @@ Tabs.Main:AddToggle("TargetKillToggle", {
     Default = Config.TargetKill,
     Callback = function(Value)
         Config.TargetKill = Value
-        if Value and Config.TargetPlayer and Config.TargetPlayer ~= "" then
-            local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
-            if targetPlr and targetPlr.Character then
-                executeAttackUnder(targetPlr.Character)
-            end
-        elseif not Value then
-            local cam = workspace.CurrentCamera
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if cam and hum then
-                cam.CameraSubject = hum
-            end
-            if hrp then
-                hrp.CFrame = voidTargetCF
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end
+        if uiInitialized then
+            task.spawn(function()
+                if Value and Config.TargetPlayer and Config.TargetPlayer ~= "" then
+                    local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
+                    if targetPlr and targetPlr.Character then
+                        executeAttackUnder(targetPlr.Character)
+                    end
+                elseif not Value then
+                    local cam = workspace.CurrentCamera
+                    local char = LocalPlayer.Character
+                    local hum = char and char:FindFirstChildOfClass("Humanoid")
+                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                    if cam and hum then
+                        cam.CameraSubject = hum
+                    end
+                    if hrp then
+                        hrp.CFrame = voidTargetCF
+                        hrp.AssemblyLinearVelocity = Vector3.zero
+                        hrp.AssemblyAngularVelocity = Vector3.zero
+                    end
+                end
+            end)
         end
         SaveConfig()
     end
@@ -1875,17 +1901,19 @@ Tabs.Player:AddToggle("DashNoCooldownToggle", {
     Callback = function(Value)
         Config.DashNoCooldown = Value
         SaveConfig()
-        if Value then
-            if DashControllerMod then
-                resetDashState(DashControllerMod)
+        task.spawn(function()
+            if Value then
+                if DashControllerMod then
+                    resetDashState(DashControllerMod)
+                end
+            else
+                if restoreAllDash then
+                    restoreAllDash()
+                elseif DashControllerMod then
+                    restoreDashState(DashControllerMod)
+                end
             end
-        else
-            if restoreAllDash then
-                restoreAllDash()
-            elseif DashControllerMod then
-                restoreDashState(DashControllerMod)
-            end
-        end
+        end)
     end
 })
 
@@ -1916,13 +1944,15 @@ Tabs.Player:AddToggle("InfJumpToggle", {
     Callback = function(Value)
         Config.InfJump = Value
         SaveConfig()
-        if Value then
-            syncMobileJumpButton()
-        elseif touchJumpController then
-            pcall(function()
-                touchJumpController:UpdateEnabled()
-            end)
-        end
+        task.spawn(function()
+            if Value then
+                syncMobileJumpButton()
+            elseif touchJumpController then
+                pcall(function()
+                    touchJumpController:UpdateEnabled()
+                end)
+            end
+        end)
     end
 })
 
@@ -1966,7 +1996,7 @@ Tabs.Settings:AddDropdown("MethodAttackDropdown", {
 
 Tabs.Settings:AddSlider("AttackDistanceSlider", {
     Title = "Distance",
-    Default = Config.AttackDistance or 7,
+    Default = Config.AttackDistance or 5,
     Min = 1,
     Max = 9,
     Rounding = 1,
@@ -2073,4 +2103,5 @@ Players.PlayerRemoving:Connect(function()
     refreshAllPlayerDropdowns()
 end)
 
+uiInitialized = true
 Window:SelectTab(1)
