@@ -29,7 +29,9 @@ local Config = {
     TargetKill = false,
     TargetPlayer = "",
     FastAttack = false,
+    SilentAim = false,
     AntiVoid = false,
+    AntiRagdoll = false,
     DashNoCooldown = false,
     AutoPlay = false,
     WalkSpeedEnabled = false,
@@ -640,16 +642,25 @@ pcall(function()
 
         local oldIsRagdolled = RagdollUtil.IsRagdolled
         RagdollUtil.IsRagdolled = function(char)
+            if Config.AntiRagdoll and char == LocalPlayer.Character then
+                return false
+            end
             return oldIsRagdolled(char)
         end
 
         local oldIsIncapacitated = RagdollUtil.IsIncapacitated
         RagdollUtil.IsIncapacitated = function(char)
+            if Config.AntiRagdoll and char == LocalPlayer.Character then
+                return false
+            end
             return oldIsIncapacitated(char)
         end
 
         local oldSetState = RagdollUtil.SetState
         RagdollUtil.SetState = function(char, state)
+            if Config.AntiRagdoll and char == LocalPlayer.Character and (state == "Ragdoll" or state == "Stun") then
+                return
+            end
             return oldSetState(char, state)
         end
 
@@ -659,7 +670,7 @@ pcall(function()
         end
 
         CollectionService:GetInstanceAddedSignal("BG_RagdollActive"):Connect(function(char)
-            if false then
+            if Config.AntiRagdoll and char == LocalPlayer.Character then
                 task.defer(function()
                     CollectionService:RemoveTag(char, "BG_RagdollActive")
                     local hum = char:FindFirstChildOfClass("Humanoid")
@@ -773,6 +784,18 @@ RunService.Heartbeat:Connect(function()
         local hum = char:FindFirstChildOfClass("Humanoid")
         local hrp = char:FindFirstChild("HumanoidRootPart")
         if hum and hrp and hum.Health > 0 then
+            if Config.AntiRagdoll then
+                for _, obj in ipairs(hrp:GetChildren()) do
+                    if obj:IsA("LinearVelocity") or obj:IsA("BodyVelocity") or obj:IsA("VectorForce") or obj:IsA("BodyForce") then
+                        obj:Destroy()
+                    end
+                end
+                if hum.PlatformStand then
+                    hum.PlatformStand = false
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end
+
             if isAntiVoidActive() and not isInsideLobby(hrp) then
                 local fallenHeight = workspace.FallenPartsDestroyHeight or -500
                 if hrp.Position.Y <= 323.52 or hrp.Position.Y < fallenHeight + 60 then
@@ -1842,17 +1865,61 @@ Tabs.Main:AddToggle("FastAttackToggle", {
     end
 })
 
-Tabs.Main:AddToggle("AimlockFloatToggle", {
-    Title = "Aimlock",
-    Default = Config.AimlockFloatVisible,
+Tabs.Main:AddToggle("SilentAimToggle", {
+    Title = "Silent Aim Player",
+    Default = Config.SilentAim,
     Callback = function(Value)
-        Config.AimlockFloatVisible = Value
-        if aimlockFloatBtn then
-            aimlockFloatBtn.Visible = Value
-        end
+        Config.SilentAim = Value
         SaveConfig()
     end
 })
+
+pcall(function()
+    local AimMod = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Client"):WaitForChild("Aim"))
+    if AimMod and AimMod.Direction then
+        local function getClosestSilentAim()
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return nil end
+            local bestHrp = nil
+            local bestDist = math.huge
+
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character and p.Character.Parent then
+                    local model = p.Character
+                    local hum = model:FindFirstChildOfClass("Humanoid")
+                    local tHrp = model:FindFirstChild("HumanoidRootPart")
+                    if hum and tHrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(tHrp) then
+                        local d = (tHrp.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            bestHrp = tHrp
+                        end
+                    end
+                end
+            end
+            return bestHrp, hrp
+        end
+        local oldDir = AimMod.Direction
+        local function dirHook(...)
+            if Config.SilentAim then
+                local tHrp, myHrp = getClosestSilentAim()
+                if tHrp and myHrp then
+                    local dir = tHrp.Position - myHrp.Position
+                    if dir.Magnitude > 0.001 then
+                        return dir.Unit
+                    end
+                end
+            end
+            return oldDir(...)
+        end
+        if hookfunction then
+            oldDir = hookfunction(oldDir, dirHook)
+        else
+            AimMod.Direction = dirHook
+        end
+    end
+end)
 
 
 
@@ -1989,6 +2056,15 @@ Tabs.Player:AddToggle("AntiVoidToggle", {
     end
 })
 
+Tabs.Player:AddToggle("AntiRagdollToggle", {
+    Title = "Anti Ragdoll",
+    Default = Config.AntiRagdoll,
+    Callback = function(Value)
+        Config.AntiRagdoll = Value
+        SaveConfig()
+    end
+})
+
 Tabs.ESP:AddToggle("ESPPlayersToggle", {
     Title = "ESP Player",
     Default = Config.ESPEnabled,
@@ -2051,42 +2127,12 @@ Tabs.Settings:AddKeybind("ToggleUIKeybind", {
     end
 })
 
-Tabs.Settings:AddKeybind("AimlockKeybind", {
-    Title = "Aimlock Keybind",
-    Mode = "Toggle",
-    Default = Config.AimlockKeybind or "T",
-    ChangedCallback = function(NewKey)
-        local keyCode = typeof(NewKey) == "EnumItem" and NewKey or Enum.KeyCode[tostring(NewKey):gsub("Enum%.KeyCode%.", "")]
-        if keyCode then
-            Config.AimlockKeybind = keyCode.Name
-            SaveConfig()
-        end
-    end
-})
-
 Tabs.Settings:AddToggle("DisableKeybindsToggle", {
     Title = "Disable Keybinds",
     Default = Config.DisableKeybinds or false,
     Callback = function(Value)
         Config.DisableKeybinds = Value
         SaveConfig()
-    end
-})
-
-Tabs.Settings:AddSection("Float Buttons")
-
-Tabs.Settings:AddSlider("FloatSizeSlider", {
-    Title = "Float Size",
-    Min = 20,
-    Max = 100,
-    Default = Config.FloatSize or 46,
-    Rounding = 0,
-    Callback = function(Value)
-        Config.FloatSize = Value
-        SaveConfig()
-        if aimlockFloatBtn then
-            aimlockFloatBtn.Size = UDim2.new(0, Value, 0, Value)
-        end
     end
 })
 
