@@ -1,4 +1,9 @@
-local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Fluent%20Ui"))()
+local fluentSrc = game:HttpGet("https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Fluent%20Ui")
+fluentSrc = fluentSrc:gsub(
+    "function k%.UpdateTheme%(%)for m,n in next,k%.Registry do for o,p in next,n%.Properties do m%[o%]=k%.GetThemeProperty%(p%)end end for o,p in next,k%.TransparencyMotors do p:setGoal%(j%.Instant%.new%(k%.GetThemeProperty'ElementTransparency'%)%)end end",
+    "function k.UpdateTheme()for m,n in next,k.Registry do for o,p in next,n.Properties do pcall(function()m[o]=k.GetThemeProperty(p)end)end end for o,p in next,k.TransparencyMotors do pcall(function()p:setGoal(j.Instant.new(k.GetThemeProperty'ElementTransparency'))end)end end"
+)
+local Fluent = loadstring(fluentSrc)()
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -50,6 +55,9 @@ local function SaveConfig()
 end
 
 local function LoadConfig()
+Config.AutoKill = false
+Config.TargetKill = false
+Config.ClickKillPlayer = false
     pcall(function()
         if isfile(SAVE_FILE) then
             local decoded = HttpService:JSONDecode(readfile(SAVE_FILE))
@@ -63,6 +71,9 @@ local function LoadConfig()
 end
 
 LoadConfig()
+Config.AutoKill = false
+Config.TargetKill = false
+Config.ClickKillPlayer = false
 
 LocalPlayer.Idled:Connect(function()
     pcall(function()
@@ -152,6 +163,7 @@ local function restoreDashState(dashCtrl)
 end
 
 local restoreAllDash = nil
+local applyAllDash = nil
 
 local AbilityControllerMod = nil
 local CasterBusyMod = nil
@@ -402,9 +414,6 @@ pcall(function()
                 if os.clock() - lastSkillUseTick > 0.3 then
                     currentSkillEndTime = 0
                     activeSkillTrack = nil
-                    if voidTPActive then
-                        voidTPActive = false
-                    end
                 end
                 return oldRelease(...)
             end
@@ -490,38 +499,87 @@ pcall(function()
             return false
         end
 
+        local mobilityOrigData = {}
+        for _, mod in ipairs(Shared.Abilities.Mobility:GetChildren()) do
+            if mod:IsA("ModuleScript") and mod.Name ~= "Common" then
+                local ok, tbl = pcall(require, mod)
+                if ok and type(tbl) == "table" then
+                    mobilityOrigData[tbl] = {
+                        Cooldown = tbl.Cooldown,
+                        Charges = tbl.Charges
+                    }
+                    if Config.DashNoCooldown then
+                        tbl.Cooldown = 0.001
+                        tbl.Charges = 999
+                    end
+                end
+            end
+        end
+
+        local oldRestoreAllDash = restoreAllDash
+        restoreAllDash = function()
+            oldRestoreAllDash()
+            for tbl, data in pairs(mobilityOrigData) do
+                tbl.Cooldown = data.Cooldown
+                tbl.Charges = data.Charges
+            end
+        end
+
+        local function applyMobilityNoCD()
+            for tbl in pairs(mobilityOrigData) do
+                tbl.Cooldown = 0.001
+                tbl.Charges = 999
+            end
+        end
+
+        applyAllDash = function()
+            if GameConfig and GameConfig.Dash then
+                GameConfig.Dash.Cooldown = 0.001
+                GameConfig.Dash.Charges = 999
+            end
+            applyMobilityNoCD()
+            if DashControllerMod then
+                resetDashState(DashControllerMod)
+            end
+        end
+
+        local oldIsBusy = CasterBusy.IsBusy
+        if oldIsBusy then
+            local function busyHook(...)
+                if Config.DashNoCooldown then return false end
+                return oldIsBusy(...)
+            end
+            if hookfunction then
+                oldIsBusy = hookfunction(oldIsBusy, busyHook)
+            else
+                CasterBusy.IsBusy = busyHook
+            end
+        end
+
         local oldIsDashLocked = Controls.IsDashLocked
         if oldIsDashLocked then
-            Controls.IsDashLocked = function(...)
+            local function dashLockHook(...)
                 if Config.DashNoCooldown then return false end
                 if isNormalCooldownActive() then return true end
                 return oldIsDashLocked(...)
+            end
+            if hookfunction then
+                oldIsDashLocked = hookfunction(oldIsDashLocked, dashLockHook)
+            else
+                Controls.IsDashLocked = dashLockHook
             end
         end
 
         local oldIsDashing = Controls.IsDashing
         if oldIsDashing then
-            Controls.IsDashing = function(...)
+            local function dashingHook(...)
                 if Config.DashNoCooldown then return false end
                 return oldIsDashing(...)
             end
-        end
-
-        for _, mod in ipairs(Shared.Abilities.Mobility:GetChildren()) do
-            if mod:IsA("ModuleScript") and mod.Name ~= "Common" then
-                local ok, tbl = pcall(require, mod)
-                if ok and type(tbl) == "table" then
-                    tbl.Cooldown = 0.001
-                    tbl.Charges = 999
-                    tbl.Duration = 0.02
-                    tbl.SinkTime = 0
-                    tbl.VanishTime = 0
-                    tbl.ArriveHold = 0
-                    tbl.PortalAt = 0
-                    tbl.PortalGrow = 0
-                    tbl.PortalShut = 0
-                    tbl.PortalHold = 0
-                end
+            if hookfunction then
+                oldIsDashing = hookfunction(oldIsDashing, dashingHook)
+            else
+                Controls.IsDashing = dashingHook
             end
         end
 
@@ -530,21 +588,27 @@ pcall(function()
                 local ok, tbl = pcall(require, mod)
                 if ok and type(tbl) == "table" and type(tbl.Reject) == "function" then
                     local oldReject = tbl.Reject
-                    tbl.Reject = function(...)
+                    local function rejectHook(...)
                         if Config.DashNoCooldown then return end
                         return oldReject(...)
+                    end
+                    if hookfunction then
+                        oldReject = hookfunction(oldReject, rejectHook)
+                    else
+                        tbl.Reject = rejectHook
                     end
                 end
             end
         end
 
         local oldTryDash = DashController.TryDash
-        DashController.TryDash = function(...)
+        local function tryDashHook(...)
             if not Config.DashNoCooldown then
                 if GameConfig.Dash then
                     GameConfig.Dash.Cooldown = origDashCooldown
                     GameConfig.Dash.Charges = origDashCharges
                 end
+                restoreAllDash()
                 restoreDashState(DashController)
                 return oldTryDash(...)
             end
@@ -553,6 +617,7 @@ pcall(function()
                 GameConfig.Dash.Cooldown = 0.001
                 GameConfig.Dash.Charges = 999
             end
+            applyMobilityNoCD()
             Controls.SetDashing(0)
             if getUpvals and setUpval then
                 for i, v in ipairs(getUpvals(oldTryDash)) do
@@ -566,6 +631,11 @@ pcall(function()
                 end
             end
             return oldTryDash(...)
+        end
+        if hookfunction then
+            oldTryDash = hookfunction(oldTryDash, tryDashHook)
+        else
+            DashController.TryDash = tryDashHook
         end
 
         local oldIsRagdolled = RagdollUtil.IsRagdolled
@@ -1050,6 +1120,11 @@ task.spawn(function()
                 executeAttackUnder(singleTargetChar)
             end
         elseif Config.TargetKill and Config.TargetPlayer and Config.TargetPlayer ~= "" then
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            if myHrp and isInsideLobby(myHrp) then
+                clickPlayButton()
+            end
             local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
             if targetPlr and targetPlr.Character then
                 local tHum = targetPlr.Character:FindFirstChildOfClass("Humanoid")
@@ -1712,6 +1787,8 @@ local Window = Fluent:CreateWindow({
     MinimizeKey = Enum.KeyCode.LeftControl
 })
 
+local uiInitialized = false
+
 local Tabs = {
     Main = Window:AddTab({ Title = "Main", Icon = "home" }),
     Player = Window:AddTab({ Title = "Player", Icon = "user" }),
@@ -1726,27 +1803,31 @@ Tabs.Main:AddToggle("AutoKillToggle", {
     Default = Config.AutoKill,
     Callback = function(Value)
         Config.AutoKill = Value
-        if Value then
-            currentAutoKillChar = getAutoKillTarget()
-            if currentAutoKillChar then
-                executeAttackUnder(currentAutoKillChar)
-            else
-                clickPlayButton()
-            end
-        else
-            currentAutoKillChar = nil
-            local cam = workspace.CurrentCamera
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if cam and hum then
-                cam.CameraSubject = hum
-            end
-            if hrp then
-                hrp.CFrame = voidTargetCF
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end
+        if uiInitialized then
+            task.spawn(function()
+                if Value then
+                    currentAutoKillChar = getAutoKillTarget()
+                    if currentAutoKillChar then
+                        executeAttackUnder(currentAutoKillChar)
+                    else
+                        clickPlayButton()
+                    end
+                else
+                    currentAutoKillChar = nil
+                    local cam = workspace.CurrentCamera
+                    local char = LocalPlayer.Character
+                    local hum = char and char:FindFirstChildOfClass("Humanoid")
+                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                    if cam and hum then
+                        cam.CameraSubject = hum
+                    end
+                    if hrp then
+                        hrp.CFrame = voidTargetCF
+                        hrp.AssemblyLinearVelocity = Vector3.zero
+                        hrp.AssemblyAngularVelocity = Vector3.zero
+                    end
+                end
+            end)
         end
         SaveConfig()
     end
@@ -1805,24 +1886,28 @@ Tabs.Main:AddToggle("TargetKillToggle", {
     Default = Config.TargetKill,
     Callback = function(Value)
         Config.TargetKill = Value
-        if Value and Config.TargetPlayer and Config.TargetPlayer ~= "" then
-            local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
-            if targetPlr and targetPlr.Character then
-                executeAttackUnder(targetPlr.Character)
-            end
-        elseif not Value then
-            local cam = workspace.CurrentCamera
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if cam and hum then
-                cam.CameraSubject = hum
-            end
-            if hrp then
-                hrp.CFrame = voidTargetCF
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end
+        if uiInitialized then
+            task.spawn(function()
+                if Value and Config.TargetPlayer and Config.TargetPlayer ~= "" then
+                    local targetPlr = Players:FindFirstChild(Config.TargetPlayer)
+                    if targetPlr and targetPlr.Character then
+                        executeAttackUnder(targetPlr.Character)
+                    end
+                elseif not Value then
+                    local cam = workspace.CurrentCamera
+                    local char = LocalPlayer.Character
+                    local hum = char and char:FindFirstChildOfClass("Humanoid")
+                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                    if cam and hum then
+                        cam.CameraSubject = hum
+                    end
+                    if hrp then
+                        hrp.CFrame = voidTargetCF
+                        hrp.AssemblyLinearVelocity = Vector3.zero
+                        hrp.AssemblyAngularVelocity = Vector3.zero
+                    end
+                end
+            end)
         end
         SaveConfig()
     end
@@ -1836,17 +1921,21 @@ Tabs.Player:AddToggle("DashNoCooldownToggle", {
     Callback = function(Value)
         Config.DashNoCooldown = Value
         SaveConfig()
-        if Value then
-            if DashControllerMod then
-                resetDashState(DashControllerMod)
+        task.spawn(function()
+            if Value then
+                if applyAllDash then
+                    applyAllDash()
+                elseif DashControllerMod then
+                    resetDashState(DashControllerMod)
+                end
+            else
+                if restoreAllDash then
+                    restoreAllDash()
+                elseif DashControllerMod then
+                    restoreDashState(DashControllerMod)
+                end
             end
-        else
-            if restoreAllDash then
-                restoreAllDash()
-            elseif DashControllerMod then
-                restoreDashState(DashControllerMod)
-            end
-        end
+        end)
     end
 })
 
@@ -1877,13 +1966,15 @@ Tabs.Player:AddToggle("InfJumpToggle", {
     Callback = function(Value)
         Config.InfJump = Value
         SaveConfig()
-        if Value then
-            syncMobileJumpButton()
-        elseif touchJumpController then
-            pcall(function()
-                touchJumpController:UpdateEnabled()
-            end)
-        end
+        task.spawn(function()
+            if Value then
+                syncMobileJumpButton()
+            elseif touchJumpController then
+                pcall(function()
+                    touchJumpController:UpdateEnabled()
+                end)
+            end
+        end)
     end
 })
 
@@ -1897,8 +1988,6 @@ Tabs.Player:AddToggle("AntiVoidToggle", {
         SaveConfig()
     end
 })
-
-Tabs.ESP:AddSection("ESP")
 
 Tabs.ESP:AddToggle("ESPPlayersToggle", {
     Title = "ESP Player",
@@ -2018,4 +2107,5 @@ Players.PlayerRemoving:Connect(function()
     refreshAllPlayerDropdowns()
 end)
 
+uiInitialized = true
 Window:SelectTab(1)
