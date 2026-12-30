@@ -30,9 +30,9 @@ local Config = {
     TargetPlayer = "",
     FastAttack = false,
     SilentAim = false,
-    AntiVoid = false,
-    AntiRagdoll = false,
-    AntiStun = false,
+    AntiVoid = true,
+    AntiRagdoll = true,
+    AntiStun = true,
     DashNoCooldown = false,
     AutoPlay = false,
     WalkSpeedEnabled = false,
@@ -1059,18 +1059,15 @@ UserInputService.InputBegan:Connect(function(input, processed)
         local target = mouse and mouse.Target
         if target then
             local model = target:FindFirstAncestorOfClass("Model")
-            while model and not Players:GetPlayerFromCharacter(model) do
+            while model and not Players:GetPlayerFromCharacter(model) and not model:FindFirstChildOfClass("Humanoid") do
                 model = model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
             end
             if model and model ~= LocalPlayer.Character then
-                local plr = Players:GetPlayerFromCharacter(model)
-                if plr then
-                    local hum = model:FindFirstChildOfClass("Humanoid")
-                    local hrp = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso")
-                    if hum and hrp and hum.Health > 0 and not isInsideLobby(hrp) then
-                        singleTargetChar = model
-                        executeAttackUnder(model)
-                    end
+                local hum = model:FindFirstChildOfClass("Humanoid")
+                local hrp = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso")
+                if hum and hrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(hrp) then
+                    singleTargetChar = model
+                    executeAttackUnder(model)
                 end
             end
         end
@@ -1320,9 +1317,10 @@ local function updateESP()
                     end
                     local lbl = esp:FindFirstChild("NameText")
                     if lbl then
+                        lbl.RichText = true
                         lbl.TextColor3 = player.Team and player.TeamColor.Color or Color3.fromRGB(255, 255, 255)
                         local pct = hum.MaxHealth > 0 and math.clamp(math.floor((hum.Health / hum.MaxHealth) * 100 + 0.5), 0, 100) or 0
-                        lbl.Text = string.format("%s [%d%%]", player.Name, pct)
+                        lbl.Text = string.format('%s <font color="#00ff00">[%d%%]</font>', player.Name, pct)
                     end
                 else
                     if esp then esp:Destroy() end
@@ -1921,7 +1919,7 @@ Tabs.Main:AddToggle("FastAttackToggle", {
 })
 
 Tabs.Main:AddToggle("SilentAimToggle", {
-    Title = "Silent Aim Player",
+    Title = "Silent Aim",
     Default = Config.SilentAim,
     Callback = function(Value)
         Config.SilentAim = Value
@@ -1936,24 +1934,55 @@ pcall(function()
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if not hrp then return nil end
-            local bestHrp = nil
-            local bestDist = math.huge
 
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LocalPlayer and p.Character and p.Character.Parent then
-                    local model = p.Character
+            local look = hrp.CFrame.LookVector
+            local bestFrontHrp = nil
+            local bestFrontDist = math.huge
+            local bestAnyHrp = nil
+            local bestAnyDist = math.huge
+
+            local function check(model)
+                if model and model ~= char and model.Parent then
                     local hum = model:FindFirstChildOfClass("Humanoid")
                     local tHrp = model:FindFirstChild("HumanoidRootPart")
                     if hum and tHrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(tHrp) then
-                        local d = (tHrp.Position - hrp.Position).Magnitude
-                        if d < bestDist then
-                            bestDist = d
-                            bestHrp = tHrp
+                        local diff = tHrp.Position - hrp.Position
+                        local d = diff.Magnitude
+                        if d > 0.001 then
+                            if look:Dot(diff.Unit) > 0 then
+                                if d < bestFrontDist then
+                                    bestFrontDist = d
+                                    bestFrontHrp = tHrp
+                                end
+                            end
+                            if d < bestAnyDist then
+                                bestAnyDist = d
+                                bestAnyHrp = tHrp
+                            end
                         end
                     end
                 end
             end
-            return bestHrp, hrp
+
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character then
+                    check(p.Character)
+                end
+            end
+
+            for _, child in ipairs(workspace:GetChildren()) do
+                if child:IsA("Model") then
+                    check(child)
+                elseif child:IsA("Folder") then
+                    for _, obj in ipairs(child:GetChildren()) do
+                        if obj:IsA("Model") then
+                            check(obj)
+                        end
+                    end
+                end
+            end
+
+            return bestFrontHrp or bestAnyHrp, hrp
         end
         local oldDir = AimMod.Direction
         local function dirHook(...)
@@ -1981,7 +2010,7 @@ end)
 Tabs.Main:AddSection("Target")
 
 Tabs.Main:AddToggle("ClickKillPlayerToggle", {
-    Title = "Click Player To Kill",
+    Title = "Click To Kill",
     Default = Config.ClickKillPlayer,
     Callback = function(Value)
         Config.ClickKillPlayer = Value
