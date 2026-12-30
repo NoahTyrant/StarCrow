@@ -32,6 +32,7 @@ local Config = {
     SilentAim = false,
     AntiVoid = false,
     AntiRagdoll = false,
+    AntiStun = false,
     DashNoCooldown = false,
     AutoPlay = false,
     WalkSpeedEnabled = false,
@@ -558,6 +559,47 @@ pcall(function()
             end
         end
 
+        local oldLockMovement = Controls.LockMovement
+        if oldLockMovement then
+            local function lockMoveHook(...)
+                if Config.AntiStun then
+                    return function() end
+                end
+                return oldLockMovement(...)
+            end
+            if hookfunction then
+                oldLockMovement = hookfunction(oldLockMovement, lockMoveHook)
+            else
+                Controls.LockMovement = lockMoveHook
+            end
+        end
+
+        local oldIsStunned = Controls.IsStunned
+        if oldIsStunned then
+            local function stunHook(...)
+                if Config.AntiStun then return false end
+                return oldIsStunned(...)
+            end
+            if hookfunction then
+                oldIsStunned = hookfunction(oldIsStunned, stunHook)
+            else
+                Controls.IsStunned = stunHook
+            end
+        end
+
+        local oldIsSilenced = Controls.IsSilenced
+        if oldIsSilenced then
+            local function silenceHook(...)
+                if Config.AntiStun then return false end
+                return oldIsSilenced(...)
+            end
+            if hookfunction then
+                oldIsSilenced = hookfunction(oldIsSilenced, silenceHook)
+            else
+                Controls.IsSilenced = silenceHook
+            end
+        end
+
         local oldIsDashLocked = Controls.IsDashLocked
         if oldIsDashLocked then
             local function dashLockHook(...)
@@ -784,6 +826,19 @@ RunService.Heartbeat:Connect(function()
         local hum = char:FindFirstChildOfClass("Humanoid")
         local hrp = char:FindFirstChild("HumanoidRootPart")
         if hum and hrp and hum.Health > 0 then
+            if Config.AntiStun then
+                if hrp.Anchored then
+                    hrp.Anchored = false
+                end
+                if hum.PlatformStand then
+                    hum.PlatformStand = false
+                end
+                if hum.WalkSpeed < 16 then
+                    hum.WalkSpeed = 16
+                end
+                hum.AutoRotate = true
+            end
+
             if Config.AntiRagdoll then
                 for _, obj in ipairs(hrp:GetChildren()) do
                     if obj:IsA("LinearVelocity") or obj:IsA("BodyVelocity") or obj:IsA("VectorForce") or obj:IsA("BodyForce") then
@@ -2061,6 +2116,15 @@ Tabs.Player:AddToggle("AntiRagdollToggle", {
     Default = Config.AntiRagdoll,
     Callback = function(Value)
         Config.AntiRagdoll = Value
+        SaveConfig()
+    end
+})
+
+Tabs.Player:AddToggle("AntiStunToggle", {
+    Title = "Anti Stun",
+    Default = Config.AntiStun,
+    Callback = function(Value)
+        Config.AntiStun = Value
         SaveConfig()
     end
 })
