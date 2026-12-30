@@ -29,7 +29,6 @@ local Config = {
     TargetKill = false,
     TargetPlayer = "",
     FastAttack = false,
-    SilentAim = false,
     AntiRagdoll = true,
     AntiVoid = false,
     DashNoCooldown = false,
@@ -1846,78 +1845,17 @@ Tabs.Main:AddToggle("FastAttackToggle", {
     end
 })
 
-Tabs.Main:AddToggle("SilentAimToggle", {
-    Title = "Silent Aim",
-    Default = Config.SilentAim,
+Tabs.Main:AddToggle("AimlockFloatToggle", {
+    Title = "Aimlock",
+    Default = Config.AimlockFloatVisible,
     Callback = function(Value)
-        Config.SilentAim = Value
+        Config.AimlockFloatVisible = Value
+        if aimlockFloatBtn then
+            aimlockFloatBtn.Visible = Value
+        end
         SaveConfig()
     end
 })
-
-pcall(function()
-    local CombatUtil = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Util"):WaitForChild("CombatUtil"))
-    if CombatUtil and CombatUtil.FlatLook then
-        local function getClosestSilentAim()
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if not hrp then return nil end
-
-            local look = hrp.CFrame.LookVector
-            local bestFrontHrp = nil
-            local bestFrontDist = math.huge
-            local bestAnyHrp = nil
-            local bestAnyDist = math.huge
-
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LocalPlayer and p.Character and p.Character.Parent then
-                    local model = p.Character
-                    local hum = model:FindFirstChildOfClass("Humanoid")
-                    local tHrp = model:FindFirstChild("HumanoidRootPart")
-                    if hum and tHrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(tHrp) then
-                        local diff = tHrp.Position - hrp.Position
-                        local d = diff.Magnitude
-                        if d > 0.001 then
-                            if look:Dot(diff.Unit) > 0 then
-                                if d < bestFrontDist then
-                                    bestFrontDist = d
-                                    bestFrontHrp = tHrp
-                                end
-                            end
-                            if d < bestAnyDist then
-                                bestAnyDist = d
-                                bestAnyHrp = tHrp
-                            end
-                        end
-                    end
-                end
-            end
-            return bestFrontHrp or bestAnyHrp, hrp
-        end
-        local oldFlatLook = CombatUtil.FlatLook
-        local function flatLookHook(part, ...)
-            if Config.SilentAim then
-                local char = LocalPlayer.Character
-                local myHrp = char and char:FindFirstChild("HumanoidRootPart")
-                if myHrp and (part == nil or part == myHrp) then
-                    local tHrp = getClosestSilentAim()
-                    if tHrp then
-                        local dir = Vector3.new(tHrp.Position.X - myHrp.Position.X, 0, tHrp.Position.Z - myHrp.Position.Z)
-                        if dir.Magnitude > 0.001 then
-                            return dir.Unit
-                        end
-                    end
-                end
-            end
-            return oldFlatLook(part, ...)
-        end
-        if hookfunction then
-            oldFlatLook = hookfunction(oldFlatLook, flatLookHook)
-        else
-            CombatUtil.FlatLook = flatLookHook
-        end
-    end
-end)
 
 Tabs.Main:AddToggle("VoidTPFloatToggle", {
     Title = "Float TP Void",
@@ -2132,6 +2070,19 @@ Tabs.Settings:AddKeybind("ToggleUIKeybind", {
         local keyCode = typeof(NewKey) == "EnumItem" and NewKey or Enum.KeyCode[tostring(NewKey)] or Enum.KeyCode.LeftControl
         minimizeKey = keyCode
         Window.MinimizeKey = keyCode
+    end
+})
+
+Tabs.Settings:AddKeybind("AimlockKeybind", {
+    Title = "Aimlock Keybind",
+    Mode = "Toggle",
+    Default = Config.AimlockKeybind or "T",
+    ChangedCallback = function(NewKey)
+        local keyCode = typeof(NewKey) == "EnumItem" and NewKey or Enum.KeyCode[tostring(NewKey):gsub("Enum%.KeyCode%.", "")]
+        if keyCode then
+            Config.AimlockKeybind = keyCode.Name
+            SaveConfig()
+        end
     end
 })
 
