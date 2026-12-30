@@ -30,7 +30,7 @@ local Config = {
     TargetPlayer = "",
     FastAttack = false,
     SilentAim = false,
-    AntiRagdoll = false,
+    AntiRagdoll = true,
     AntiVoid = false,
     DashNoCooldown = false,
     WalkSpeedEnabled = false,
@@ -1214,9 +1214,10 @@ local function updateESP()
                     end
                     local lbl = esp:FindFirstChild("NameText")
                     if lbl then
+                        lbl.RichText = true
                         lbl.TextColor3 = col
                         local pct = hum.MaxHealth > 0 and math.clamp(math.floor((hum.Health / hum.MaxHealth) * 100 + 0.5), 0, 100) or 0
-                        lbl.Text = string.format("%s [%d%%]", player.Name, pct)
+                        lbl.Text = string.format('%s <font color="#00ff00">[%d%%]</font>', player.Name, pct)
                     end
                 else
                     if esp then esp:Destroy() end
@@ -1846,7 +1847,7 @@ Tabs.Main:AddToggle("FastAttackToggle", {
 })
 
 Tabs.Main:AddToggle("SilentAimToggle", {
-    Title = "Silent Aim Player",
+    Title = "Silent Aim",
     Default = Config.SilentAim,
     Callback = function(Value)
         Config.SilentAim = Value
@@ -1861,8 +1862,12 @@ pcall(function()
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if not hrp then return nil end
-            local bestHrp = nil
-            local bestDist = math.huge
+
+            local look = hrp.CFrame.LookVector
+            local bestFrontHrp = nil
+            local bestFrontDist = math.huge
+            local bestAnyHrp = nil
+            local bestAnyDist = math.huge
 
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= LocalPlayer and p.Character and p.Character.Parent then
@@ -1870,15 +1875,24 @@ pcall(function()
                     local hum = model:FindFirstChildOfClass("Humanoid")
                     local tHrp = model:FindFirstChild("HumanoidRootPart")
                     if hum and tHrp and hum.Health > 0 and hum:GetState() ~= Enum.HumanoidStateType.Dead and not isInsideLobby(tHrp) then
-                        local d = (tHrp.Position - hrp.Position).Magnitude
-                        if d < bestDist then
-                            bestDist = d
-                            bestHrp = tHrp
+                        local diff = tHrp.Position - hrp.Position
+                        local d = diff.Magnitude
+                        if d > 0.001 then
+                            if look:Dot(diff.Unit) > 0 then
+                                if d < bestFrontDist then
+                                    bestFrontDist = d
+                                    bestFrontHrp = tHrp
+                                end
+                            end
+                            if d < bestAnyDist then
+                                bestAnyDist = d
+                                bestAnyHrp = tHrp
+                            end
                         end
                     end
                 end
             end
-            return bestHrp, hrp
+            return bestFrontHrp or bestAnyHrp, hrp
         end
         local oldFlatLook = CombatUtil.FlatLook
         local function flatLookHook(part, ...)
