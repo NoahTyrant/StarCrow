@@ -853,7 +853,7 @@ RunService.Heartbeat:Connect(function()
 
             if isAntiVoidActive() and not isInsideLobby(hrp) then
                 local fallenHeight = workspace.FallenPartsDestroyHeight or -500
-                if hrp.Position.Y <= 323.52 or hrp.Position.Y < fallenHeight + 60 then
+                if hrp.Position.Y <= 350 or hrp.Position.Y < fallenHeight + 80 then
                     hrp.CFrame = voidTargetCF
                     hrp.AssemblyLinearVelocity = Vector3.zero
                     hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1325,6 +1325,101 @@ local function updateESP()
                 else
                     if esp then esp:Destroy() end
                     if chams then chams:Destroy() end
+                end
+            end
+        end
+    end
+    for _, child in ipairs(workspace:GetChildren()) do
+        if child:IsA("Model") and not seen[child] and child ~= LocalPlayer.Character then
+            local hum = child:FindFirstChildOfClass("Humanoid")
+            local head = child:FindFirstChild("Head")
+            if hum and head and hum.Health > 0 then
+                local col = Color3.fromRGB(255, 255, 0)
+                local esp = head:FindFirstChild("StarCrowESP")
+                local chams = child:FindFirstChild("StarCrowChams")
+                if not chams then
+                    chams = Instance.new("Highlight")
+                    chams.Name = "StarCrowChams"
+                    chams.FillTransparency = 1
+                    chams.OutlineTransparency = 0
+                    chams.OutlineColor = col
+                    chams.Adornee = child
+                    chams.Parent = child
+                end
+                if not esp then
+                    esp = Instance.new("BillboardGui")
+                    esp.Name = "StarCrowESP"
+                    esp.Adornee = head
+                    esp.Size = UDim2.new(0, 150, 0, 40)
+                    esp.StudsOffset = Vector3.new(0, 2.5, 0)
+                    esp.AlwaysOnTop = true
+                    esp.MaxDistance = math.huge
+                    local text = Instance.new("TextLabel")
+                    text.Name = "NameText"
+                    text.Parent = esp
+                    text.Size = UDim2.new(1, 0, 1, 0)
+                    text.BackgroundTransparency = 1
+                    text.TextScaled = false
+                    text.TextSize = 13
+                    text.Font = Enum.Font.GothamBold
+                    text.TextColor3 = col
+                    text.RichText = true
+                    text.TextStrokeTransparency = 0
+                    text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                    esp.Parent = head
+                end
+                local lbl = esp:FindFirstChild("NameText")
+                if lbl then
+                    local pct = hum.MaxHealth > 0 and math.clamp(math.floor((hum.Health / hum.MaxHealth) * 100 + 0.5), 0, 100) or 0
+                    lbl.Text = string.format('Npc <font color="#00ff00">[%d%%]</font>', pct)
+                end
+            end
+        elseif child:IsA("Folder") then
+            for _, obj in ipairs(child:GetChildren()) do
+                if obj:IsA("Model") and not seen[obj] and obj ~= LocalPlayer.Character then
+                    local hum = obj:FindFirstChildOfClass("Humanoid")
+                    local head = obj:FindFirstChild("Head")
+                    if hum and head and hum.Health > 0 then
+                        local col = Color3.fromRGB(255, 255, 0)
+                        local esp = head:FindFirstChild("StarCrowESP")
+                        local chams = obj:FindFirstChild("StarCrowChams")
+                        if not chams then
+                            chams = Instance.new("Highlight")
+                            chams.Name = "StarCrowChams"
+                            chams.FillTransparency = 1
+                            chams.OutlineTransparency = 0
+                            chams.OutlineColor = col
+                            chams.Adornee = obj
+                            chams.Parent = obj
+                        end
+                        if not esp then
+                            esp = Instance.new("BillboardGui")
+                            esp.Name = "StarCrowESP"
+                            esp.Adornee = head
+                            esp.Size = UDim2.new(0, 150, 0, 40)
+                            esp.StudsOffset = Vector3.new(0, 2.5, 0)
+                            esp.AlwaysOnTop = true
+                            esp.MaxDistance = math.huge
+                            local text = Instance.new("TextLabel")
+                            text.Name = "NameText"
+                            text.Parent = esp
+                            text.Size = UDim2.new(1, 0, 1, 0)
+                            text.BackgroundTransparency = 1
+                            text.TextScaled = false
+                            text.TextSize = 13
+                            text.Font = Enum.Font.GothamBold
+                            text.TextColor3 = col
+                            text.RichText = true
+                            text.TextStrokeTransparency = 0
+                            text.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+                            esp.Parent = head
+                        end
+                        local lbl = esp:FindFirstChild("NameText")
+                        if lbl then
+                            local pct = hum.MaxHealth > 0 and math.clamp(math.floor((hum.Health / hum.MaxHealth) * 100 + 0.5), 0, 100) or 0
+                            lbl.Text = string.format('Npc <font color="#00ff00">[%d%%]</font>', pct)
+                        end
+                    end
                 end
             end
         end
@@ -2159,7 +2254,7 @@ Tabs.Player:AddToggle("AntiStunToggle", {
 })
 
 Tabs.ESP:AddToggle("ESPPlayersToggle", {
-    Title = "ESP Player",
+    Title = "ESP",
     Default = Config.ESPEnabled,
     Callback = function(Value)
         Config.ESPEnabled = Value
