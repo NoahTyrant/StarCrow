@@ -3426,6 +3426,34 @@ do
 	local fmEv = Events:FindFirstChild("FishingMinigame")
 	if fmEv and fmEv:IsA("RemoteEvent") then
 		fmEv.OnClientEvent:Connect(function(fishData, rodData, sessionToken)
+			pcall(function()
+				local hookedName = ""
+				if type(fishData) == "table" then
+					hookedName = tostring(fishData.FishName or fishData.Name or fishData.Fish or "")
+				end
+				if hookedName == "" then
+					local progBar = FishingGui and FishingGui:FindFirstChild("ProgressionBar")
+					local fNameLbl = progBar and progBar:FindFirstChild("FishName")
+					if fNameLbl and fNameLbl:IsA("TextLabel") and fNameLbl.Text ~= "" then
+						hookedName = fNameLbl.Text
+					end
+				end
+				if hookedName ~= "" then
+					local hLower = string.lower(hookedName)
+					local sbName = nil
+					if string.find(hLower, "black tortoise", 1, true) then
+						sbName = "Black Tortoise Bloodline"
+					elseif string.find(hLower, "vermilion", 1, true) or string.find(hLower, "birdblood", 1, true) then
+						sbName = "Vermilion Birdblood"
+					end
+					if sbName then
+						local c = LocalPlayer.Character
+						local h = c and c:FindFirstChild("HumanoidRootPart")
+						local isl = h and GetNearestIslandName(h.Position) or "Unknown"
+						SendStarCrowTracker("Chu Tianjiao", "", { boss = sbName, island = isl })
+					end
+				end
+			end)
 			local isBossSession = BossState.inFight or (BossState.pendingTarget ~= nil and os.clock() <= BossState.pendingUntil)
 			local materialFilterActive = Config.AutoFarmMaterialBait and currentMaterialTargets and #currentMaterialTargets > 0
 			if not isBossSession and (Config.FilterFishEnabled or materialFilterActive) and type(fishData) == "table" then
