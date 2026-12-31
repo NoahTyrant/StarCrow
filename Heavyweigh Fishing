@@ -5071,18 +5071,14 @@ task.spawn(function()
 				end
 			end
 			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			if pg then
-				for _, guiName in ipairs({ "FishingGui", "MainGui" }) do
-					local g = pg:FindFirstChild(guiName)
-					if g then
-						for _, d in ipairs(g:GetDescendants()) do
-							if d:IsA("TextLabel") and d.Visible and d.Text and d.Text ~= "" then
-								local bossFound = checkSacredBeastName(d.Text)
-								if bossFound then
-									reportSacredBeastCatch(d.Text)
-									break
-								end
-							end
+			local fg = pg and pg:FindFirstChild("FishingGui")
+			if fg and fg.Enabled then
+				for _, d in ipairs(fg:GetDescendants()) do
+					if d:IsA("TextLabel") and d.Visible and d.Text and d.Text ~= "" then
+						local bossFound = checkSacredBeastName(d.Text)
+						if bossFound then
+							reportSacredBeastCatch(d.Text)
+							break
 						end
 					end
 				end
@@ -12551,7 +12547,7 @@ end
 				sbDefaultMap[v] = true
 			end
 			Tabs.Server:AddDropdown("SelectHopSacredBeastDropdown", {
-				Title = "Select Sacred Beast",
+				Title = "Select Beast",
 				Values = sacredBeastValidKeys,
 				Default = sbDefaultMap,
 				Multi = true,
