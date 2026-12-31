@@ -5008,6 +5008,10 @@ task.spawn(function()
 	task.wait(5)
 	while true do
 		pcall(function()
+			local curW = tostring(workspace:GetAttribute("Weather") or "")
+			if IsSpecialWeather(curW) or string.find(string.lower(curW), "blazing", 1, true) then
+				SendStarCrowTracker("Weather", curW, {})
+			end
 			local mPart, tPart, gList = FindSpecialEntities()
 			if mPart and mPart.pos then
 				SendStarCrowTracker("Maoshan", "", { island = GetNearestIslandName(mPart.pos) })
@@ -5026,6 +5030,51 @@ task.spawn(function()
 			end
 		end)
 		task.wait(20)
+	end
+end)
+
+task.spawn(function()
+	task.wait(4)
+	while true do
+		pcall(function()
+			local guiText = ReadChuDialogueFromGui()
+			if guiText and guiText ~= "" and IsSacredBeastAppeared(guiText) then
+				local _, isl = GetSacredBeastIslandCFrame(guiText)
+				local finalIsl = (isl and isl ~= "" and isl ~= "Unknown") and isl or "Unknown"
+				local lower = string.lower(guiText)
+				if string.find(lower, "black tortoise", 1, true) or string.find(lower, "tortoise", 1, true) then
+					SendStarCrowTracker("Chu Tianjiao", "", { boss = "Black Tortoise Bloodline", island = finalIsl })
+				elseif string.find(lower, "vermilion", 1, true) or string.find(lower, "birdblood", 1, true) or string.find(lower, "vermi", 1, true) then
+					SendStarCrowTracker("Chu Tianjiao", "", { boss = "Vermilion Birdblood", island = finalIsl })
+				else
+					SendStarCrowTracker("Chu Tianjiao", "", { island = finalIsl, dialogue = guiText })
+				end
+			end
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local fg = pg and pg:FindFirstChild("FishingGui")
+			local bfb = fg and fg:FindFirstChild("BossFightBar")
+			if bfb and bfb.Visible then
+				for _, d in ipairs(bfb:GetDescendants()) do
+					if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+						local tLower = string.lower(d.Text)
+						local bossFound = nil
+						if string.find(tLower, "black tortoise", 1, true) then
+							bossFound = "Black Tortoise Bloodline"
+						elseif string.find(tLower, "vermilion", 1, true) or string.find(tLower, "birdblood", 1, true) then
+							bossFound = "Vermilion Birdblood"
+						end
+						if bossFound then
+							local char = LocalPlayer.Character
+							local hrp = char and char:FindFirstChild("HumanoidRootPart")
+							local isl = hrp and GetNearestIslandName(hrp.Position) or "Unknown"
+							SendStarCrowTracker("Chu Tianjiao", "", { boss = bossFound, island = isl })
+							break
+						end
+					end
+				end
+			end
+		end)
+		task.wait(1.5)
 	end
 end)
 
