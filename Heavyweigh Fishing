@@ -18,7 +18,7 @@ local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
 local TRACKER_API_URL = "https://tracker-r0id.onrender.com/api/report"
-local TRACKER_API_KEY = "1fdc9e3bbc2006a66a4c74d851ecd8f2"
+local TRACKER_API_KEY = "1fdc9e3bbc2006a66a4c74d851ecd8f2_v2"
 local trackerLastSent = {}
 
 local function SendStarCrowTracker(category, weather, extras)
