@@ -3426,32 +3426,45 @@ do
 	local fmEv = Events:FindFirstChild("FishingMinigame")
 	if fmEv and fmEv:IsA("RemoteEvent") then
 		fmEv.OnClientEvent:Connect(function(fishData, rodData, sessionToken)
+			local function tryReportBossName(raw)
+				local hLower = string.lower(tostring(raw or ""))
+				if hLower == "" then
+					return false
+				end
+				local sbName = nil
+				if string.find(hLower, "black tortoise", 1, true) then
+					sbName = "Black Tortoise Bloodline"
+				elseif string.find(hLower, "vermilion", 1, true) or string.find(hLower, "birdblood", 1, true) then
+					sbName = "Vermilion Birdblood"
+				end
+				if sbName then
+					local c = LocalPlayer.Character
+					local h = c and c:FindFirstChild("HumanoidRootPart")
+					local isl = h and GetNearestIslandName(h.Position) or "Unknown"
+					SendStarCrowTracker("Chu Tianjiao", "", { boss = sbName, island = isl })
+					return true
+				end
+				return false
+			end
 			pcall(function()
 				local hookedName = ""
 				if type(fishData) == "table" then
 					hookedName = tostring(fishData.FishName or fishData.Name or fishData.Fish or "")
+				elseif type(fishData) == "string" then
+					hookedName = fishData
 				end
-				if hookedName == "" then
-					local progBar = FishingGui and FishingGui:FindFirstChild("ProgressionBar")
-					local fNameLbl = progBar and progBar:FindFirstChild("FishName")
-					if fNameLbl and fNameLbl:IsA("TextLabel") and fNameLbl.Text ~= "" then
-						hookedName = fNameLbl.Text
-					end
-				end
-				if hookedName ~= "" then
-					local hLower = string.lower(hookedName)
-					local sbName = nil
-					if string.find(hLower, "black tortoise", 1, true) then
-						sbName = "Black Tortoise Bloodline"
-					elseif string.find(hLower, "vermilion", 1, true) or string.find(hLower, "birdblood", 1, true) then
-						sbName = "Vermilion Birdblood"
-					end
-					if sbName then
-						local c = LocalPlayer.Character
-						local h = c and c:FindFirstChild("HumanoidRootPart")
-						local isl = h and GetNearestIslandName(h.Position) or "Unknown"
-						SendStarCrowTracker("Chu Tianjiao", "", { boss = sbName, island = isl })
-					end
+				if not tryReportBossName(hookedName) then
+					task.delay(0.35, function()
+						pcall(function()
+							local pg = LocalPlayer:FindFirstChild("PlayerGui")
+							local fg = pg and pg:FindFirstChild("FishingGui")
+							local progBar = fg and fg:FindFirstChild("ProgressionBar")
+							local fNameLbl = progBar and progBar:FindFirstChild("FishName")
+							if fNameLbl and fNameLbl:IsA("TextLabel") then
+								tryReportBossName(fNameLbl.Text)
+							end
+						end)
+					end)
 				end
 			end)
 			local isBossSession = BossState.inFight or (BossState.pendingTarget ~= nil and os.clock() <= BossState.pendingUntil)
