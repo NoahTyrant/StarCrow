@@ -12374,124 +12374,6 @@ end
 		})
 
 		local TRACKER_SERVERS_URL = "https://tracker-r0id.onrender.com/api/servers"
-		local TRACKER_HOP_FILE = SAVE_FOLDER .. "/TrackerHopTarget.json"
-
-		local function SavePendingHopTarget(data)
-			if type(data) ~= "table" then
-				return
-			end
-			pcall(function()
-				if not isfolder(SAVE_FOLDER) then
-					makefolder(SAVE_FOLDER)
-				end
-				writefile(TRACKER_HOP_FILE, HttpService:JSONEncode(data))
-			end)
-		end
-
-		local function TeleportToIslandByName(islandName)
-			if not islandName or islandName == "" or islandName == "Unknown" then
-				return false
-			end
-			local targetCF = nil
-			local lowerTarget = string.lower(tostring(islandName))
-			for name, cf in pairs(IslandFarmPositions) do
-				local clean = string.lower(tostring(name))
-				if clean == lowerTarget or string.find(clean, lowerTarget, 1, true) or string.find(lowerTarget, clean, 1, true) then
-					targetCF = cf
-					break
-				end
-			end
-			if not targetCF then
-				local cf2 = GetSacredBeastIslandCFrame(tostring(islandName) .. "!")
-				targetCF = cf2
-			end
-			if targetCF then
-				local c = cachedChar or LocalPlayer.Character
-				local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-				if h then
-					h.CFrame = targetCF
-					return true
-				end
-			end
-			return false
-		end
-
-		task.spawn(function()
-			local pendingData = nil
-			pcall(function()
-				if isfile and isfile(TRACKER_HOP_FILE) then
-					local raw = readfile(TRACKER_HOP_FILE)
-					if delfile then
-						delfile(TRACKER_HOP_FILE)
-					else
-						writefile(TRACKER_HOP_FILE, "")
-					end
-					if raw and raw ~= "" then
-						pendingData = HttpService:JSONDecode(raw)
-					end
-				end
-			end)
-			if type(pendingData) ~= "table" then
-				return
-			end
-			repeat
-				task.wait(0.25)
-			until game:IsLoaded() and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-			task.wait(1.2)
-			local c = cachedChar or LocalPlayer.Character
-			local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-			local mode = tostring(pendingData.mode or "")
-			local tpMsg = nil
-			if mode == "God Spirit" then
-				local targetCol = string.lower(tostring(pendingData.color or ""))
-				local foundCF = nil
-				for _ = 1, 6 do
-					local allSpirits = FindAllGodSpirits()
-					for _, g in ipairs(allSpirits) do
-						if g and g.cf and (targetCol == "" or string.lower(tostring(g.lower or "")) == targetCol) then
-							foundCF = g.cf
-							break
-						end
-					end
-					if foundCF then
-						break
-					end
-					task.wait(0.5)
-				end
-				if foundCF and h then
-					h.CFrame = foundCF + Vector3.new(0, 4, 0)
-					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.color or "God Spirit") .. " God Spirit."
-				elseif TeleportToIslandByName(pendingData.island) then
-					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
-				end
-			elseif mode == "Maoshan" or mode == "Taoist" then
-				local mPart, tPart = FindSpecialEntities()
-				local ent = (mode == "Maoshan") and mPart or tPart
-				if ent and ent.cf and h then
-					h.CFrame = ent.cf + Vector3.new(0, 4, 0)
-					tpMsg = "Arrived! Teleported to " .. mode .. "."
-				elseif TeleportToIslandByName(pendingData.island) then
-					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
-				end
-			elseif mode == "Chu Tianjiao" then
-				if TeleportToIslandByName(pendingData.island) then
-					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
-				end
-			end
-			if pendingData.configKey and Config[pendingData.configKey] ~= nil then
-				Config[pendingData.configKey] = false
-				SaveConfig()
-			end
-			if tpMsg then
-				pcall(function()
-					Fluent:Notify({
-						Title = "StarCrow Tracker",
-						Content = tpMsg,
-						Duration = 5,
-					})
-				end)
-			end
-		end)
 
 		local function FetchTrackerServers()
 			local req = (syn and syn.request) or (http and http.request) or http_request or request
@@ -12562,12 +12444,6 @@ end
 					local jid = tostring(matched.job_id)
 					triedJobIds[jid] = true
 					local foundName = opts.foundLabel(matched, matchedExtras)
-					SavePendingHopTarget({
-						mode = tostring(matched.category or ""),
-						island = matchedExtras and matchedExtras.island or "",
-						color = matchedExtras and matchedExtras.color or "",
-						configKey = opts.configKey,
-					})
 					pcall(function()
 						Fluent:Notify({
 							Title = opts.title,
@@ -12579,9 +12455,8 @@ end
 					if not Config[opts.configKey] then
 						return
 					end
-					if QueueReExecute then
-						pcall(QueueReExecute)
-					end
+					Config[opts.configKey] = false
+					SaveConfig()
 					local tpFailed = false
 					local failConn
 					failConn = TeleportService.TeleportInitFailed:Connect(function(plr)
@@ -12602,6 +12477,8 @@ end
 					if failConn then
 						failConn:Disconnect()
 					end
+					Config[opts.configKey] = true
+					SaveConfig()
 					pcall(function()
 						Fluent:Notify({
 							Title = opts.title,
