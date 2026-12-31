@@ -5004,6 +5004,31 @@ end
 
 local NotifiedWebhookEntities = {}
 
+task.spawn(function()
+	task.wait(5)
+	while true do
+		pcall(function()
+			local mPart, tPart, gList = FindSpecialEntities()
+			if mPart and mPart.pos then
+				SendStarCrowTracker("Maoshan", "", { island = GetNearestIslandName(mPart.pos) })
+			end
+			if tPart and tPart.pos then
+				SendStarCrowTracker("Taoist", "", { island = GetNearestIslandName(tPart.pos) })
+			end
+			if gList and #gList > 0 then
+				for _, g in ipairs(gList) do
+					if g.pos then
+						local col = g.lower == "yellow" and "Yellow"
+							or (g.lower == "green" and "Green" or (g.lower == "blue" and "Blue" or (string.upper(string.sub(g.lower, 1, 1)) .. string.sub(g.lower, 2))))
+						SendStarCrowTracker("God Spirit", "", { color = col, island = GetNearestIslandName(g.pos) })
+					end
+				end
+			end
+		end)
+		task.wait(20)
+	end
+end)
+
 local function checkWebhookNotifications(finalMaoshan, finalTaoist, godSpirits)
 	if finalMaoshan and finalMaoshan.pos then
 		SendStarCrowTracker("Maoshan", "", { island = GetNearestIslandName(finalMaoshan.pos) })
