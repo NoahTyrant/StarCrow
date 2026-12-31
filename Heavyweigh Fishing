@@ -5033,6 +5033,27 @@ task.spawn(function()
 	end
 end)
 
+local function checkSacredBeastName(str)
+	local tLower = string.lower(tostring(str or ""))
+	if string.find(tLower, "black tortoise", 1, true) then
+		return "Black Tortoise Bloodline"
+	elseif string.find(tLower, "vermilion", 1, true) or string.find(tLower, "birdblood", 1, true) then
+		return "Vermilion Birdblood"
+	end
+	return nil
+end
+
+local function reportSacredBeastCatch(nameStr)
+	local bossFound = checkSacredBeastName(nameStr)
+	if not bossFound then
+		return
+	end
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local isl = hrp and GetNearestIslandName(hrp.Position) or "Unknown"
+	SendStarCrowTracker("Chu Tianjiao", "", { boss = bossFound, island = isl })
+end
+
 task.spawn(function()
 	task.wait(4)
 	while true do
@@ -5041,40 +5062,32 @@ task.spawn(function()
 			if guiText and guiText ~= "" and IsSacredBeastAppeared(guiText) then
 				local _, isl = GetSacredBeastIslandCFrame(guiText)
 				local finalIsl = (isl and isl ~= "" and isl ~= "Unknown") and isl or "Unknown"
-				local lower = string.lower(guiText)
-				if string.find(lower, "black tortoise", 1, true) or string.find(lower, "tortoise", 1, true) then
-					SendStarCrowTracker("Chu Tianjiao", "", { boss = "Black Tortoise Bloodline", island = finalIsl })
-				elseif string.find(lower, "vermilion", 1, true) or string.find(lower, "birdblood", 1, true) or string.find(lower, "vermi", 1, true) then
-					SendStarCrowTracker("Chu Tianjiao", "", { boss = "Vermilion Birdblood", island = finalIsl })
+				local bossFromDlg = checkSacredBeastName(guiText)
+				if bossFromDlg then
+					SendStarCrowTracker("Chu Tianjiao", "", { boss = bossFromDlg, island = finalIsl })
 				else
 					SendStarCrowTracker("Chu Tianjiao", "", { island = finalIsl, dialogue = guiText })
 				end
 			end
 			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			local fg = pg and pg:FindFirstChild("FishingGui")
-			local bfb = fg and fg:FindFirstChild("BossFightBar")
-			if bfb and bfb.Visible then
-				for _, d in ipairs(bfb:GetDescendants()) do
-					if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
-						local tLower = string.lower(d.Text)
-						local bossFound = nil
-						if string.find(tLower, "black tortoise", 1, true) then
-							bossFound = "Black Tortoise Bloodline"
-						elseif string.find(tLower, "vermilion", 1, true) or string.find(tLower, "birdblood", 1, true) then
-							bossFound = "Vermilion Birdblood"
-						end
-						if bossFound then
-							local char = LocalPlayer.Character
-							local hrp = char and char:FindFirstChild("HumanoidRootPart")
-							local isl = hrp and GetNearestIslandName(hrp.Position) or "Unknown"
-							SendStarCrowTracker("Chu Tianjiao", "", { boss = bossFound, island = isl })
-							break
+			if pg then
+				for _, guiName in ipairs({ "FishingGui", "MainGui" }) do
+					local g = pg:FindFirstChild(guiName)
+					if g then
+						for _, d in ipairs(g:GetDescendants()) do
+							if d:IsA("TextLabel") and d.Visible and d.Text and d.Text ~= "" then
+								local bossFound = checkSacredBeastName(d.Text)
+								if bossFound then
+									reportSacredBeastCatch(d.Text)
+									break
+								end
+							end
 						end
 					end
 				end
 			end
 		end)
-		task.wait(1.5)
+		task.wait(1)
 	end
 end)
 
@@ -12359,6 +12372,249 @@ end
 			end,
 		})
 
+		local TRACKER_SERVERS_URL = "https://tracker-r0id.onrender.com/api/servers"
+		local TRACKER_HOP_FILE = SAVE_FOLDER .. "/TrackerHopTarget.json"
+
+		local function SavePendingHopTarget(data)
+			if type(data) ~= "table" then
+				return
+			end
+			pcall(function()
+				if not isfolder(SAVE_FOLDER) then
+					makefolder(SAVE_FOLDER)
+				end
+				writefile(TRACKER_HOP_FILE, HttpService:JSONEncode(data))
+			end)
+		end
+
+		local function TeleportToIslandByName(islandName)
+			if not islandName or islandName == "" or islandName == "Unknown" then
+				return false
+			end
+			local targetCF = nil
+			local lowerTarget = string.lower(tostring(islandName))
+			for name, cf in pairs(IslandFarmPositions) do
+				local clean = string.lower(tostring(name))
+				if clean == lowerTarget or string.find(clean, lowerTarget, 1, true) or string.find(lowerTarget, clean, 1, true) then
+					targetCF = cf
+					break
+				end
+			end
+			if not targetCF then
+				local cf2 = GetSacredBeastIslandCFrame(tostring(islandName) .. "!")
+				targetCF = cf2
+			end
+			if targetCF then
+				local c = cachedChar or LocalPlayer.Character
+				local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
+				if h then
+					h.CFrame = targetCF
+					return true
+				end
+			end
+			return false
+		end
+
+		task.spawn(function()
+			local pendingData = nil
+			pcall(function()
+				if isfile and isfile(TRACKER_HOP_FILE) then
+					local raw = readfile(TRACKER_HOP_FILE)
+					if delfile then
+						delfile(TRACKER_HOP_FILE)
+					else
+						writefile(TRACKER_HOP_FILE, "")
+					end
+					if raw and raw ~= "" then
+						pendingData = HttpService:JSONDecode(raw)
+					end
+				end
+			end)
+			if type(pendingData) ~= "table" then
+				return
+			end
+			repeat
+				task.wait(0.25)
+			until game:IsLoaded() and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			task.wait(1.2)
+			local c = cachedChar or LocalPlayer.Character
+			local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
+			local mode = tostring(pendingData.mode or "")
+			local tpMsg = nil
+			if mode == "God Spirit" then
+				local targetCol = string.lower(tostring(pendingData.color or ""))
+				local foundCF = nil
+				for _ = 1, 6 do
+					local allSpirits = FindAllGodSpirits()
+					for _, g in ipairs(allSpirits) do
+						if g and g.cf and (targetCol == "" or string.lower(tostring(g.lower or "")) == targetCol) then
+							foundCF = g.cf
+							break
+						end
+					end
+					if foundCF then
+						break
+					end
+					task.wait(0.5)
+				end
+				if foundCF and h then
+					h.CFrame = foundCF + Vector3.new(0, 4, 0)
+					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.color or "God Spirit") .. " God Spirit."
+				elseif TeleportToIslandByName(pendingData.island) then
+					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
+				end
+			elseif mode == "Maoshan" or mode == "Taoist" then
+				local mPart, tPart = FindSpecialEntities()
+				local ent = (mode == "Maoshan") and mPart or tPart
+				if ent and ent.cf and h then
+					h.CFrame = ent.cf + Vector3.new(0, 4, 0)
+					tpMsg = "Arrived! Teleported to " .. mode .. "."
+				elseif TeleportToIslandByName(pendingData.island) then
+					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
+				end
+			elseif mode == "Chu Tianjiao" then
+				if TeleportToIslandByName(pendingData.island) then
+					tpMsg = "Arrived! Teleported to " .. tostring(pendingData.island) .. "."
+				end
+			end
+			if pendingData.configKey and Config[pendingData.configKey] ~= nil then
+				Config[pendingData.configKey] = false
+				SaveConfig()
+			end
+			if tpMsg then
+				pcall(function()
+					Fluent:Notify({
+						Title = "StarCrow Tracker",
+						Content = tpMsg,
+						Duration = 5,
+					})
+				end)
+			end
+		end)
+
+		local function FetchTrackerServers()
+			local req = (syn and syn.request) or (http and http.request) or http_request or request
+			local body = nil
+			if req then
+				local ok, res = pcall(function()
+					return req({ Url = TRACKER_SERVERS_URL, Method = "GET" })
+				end)
+				if ok and res and res.Body then
+					body = res.Body
+				end
+			else
+				local ok, res = pcall(function()
+					return game:HttpGet(TRACKER_SERVERS_URL)
+				end)
+				if ok and res then
+					body = res
+				end
+			end
+			if not body then
+				return {}
+			end
+			local ok, decoded = pcall(function()
+				return HttpService:JSONDecode(body)
+			end)
+			if ok and type(decoded) == "table" and type(decoded.servers) == "table" then
+				return decoded.servers
+			end
+			return {}
+		end
+
+		local function RunTrackerHop(opts)
+			local triedJobIds = {}
+			pcall(function()
+				Fluent:Notify({
+					Title = opts.title,
+					Content = "Searching for " .. opts.searchLabel() .. " on StarCrow Tracker...",
+					Duration = 5,
+				})
+			end)
+			while Config[opts.configKey] do
+				local servers = FetchTrackerServers()
+				local matched = nil
+				local matchedExtras = nil
+				for _, s in ipairs(servers) do
+					local jid = s and s.job_id and tostring(s.job_id) or ""
+					if jid ~= "" and jid ~= tostring(game.JobId) and not triedJobIds[jid] then
+						local plrs = tonumber(s.players) or 0
+						local maxPlrs = tonumber(s.max_players) or 12
+						if plrs < maxPlrs then
+							local ex = {}
+							if type(s.extras) == "string" and s.extras ~= "" then
+								pcall(function()
+									ex = HttpService:JSONDecode(s.extras)
+								end)
+							elseif type(s.extras) == "table" then
+								ex = s.extras
+							end
+							if opts.matchFn(s, ex) then
+								matched = s
+								matchedExtras = ex
+								break
+							end
+						end
+					end
+				end
+				if matched and Config[opts.configKey] then
+					local jid = tostring(matched.job_id)
+					triedJobIds[jid] = true
+					local foundName = opts.foundLabel(matched, matchedExtras)
+					SavePendingHopTarget({
+						mode = tostring(matched.category or ""),
+						island = matchedExtras and matchedExtras.island or "",
+						color = matchedExtras and matchedExtras.color or "",
+						configKey = opts.configKey,
+					})
+					pcall(function()
+						Fluent:Notify({
+							Title = opts.title,
+							Content = "Found " .. foundName .. "! Joining in 3 seconds...",
+							Duration = 5,
+						})
+					end)
+					task.wait(3)
+					if not Config[opts.configKey] then
+						return
+					end
+					if QueueReExecute then
+						pcall(QueueReExecute)
+					end
+					local tpFailed = false
+					local failConn
+					failConn = TeleportService.TeleportInitFailed:Connect(function(plr)
+						if plr == LocalPlayer then
+							tpFailed = true
+						end
+					end)
+					local okTp = pcall(function()
+						TeleportService:TeleportToPlaceInstance(tonumber(matched.place_id) or game.PlaceId, jid, LocalPlayer)
+					end)
+					if not okTp then
+						tpFailed = true
+					end
+					local waitStart = os.clock()
+					while not tpFailed and (os.clock() - waitStart) < 7 do
+						task.wait(0.25)
+					end
+					if failConn then
+						failConn:Disconnect()
+					end
+					pcall(function()
+						Fluent:Notify({
+							Title = opts.title,
+							Content = "Teleport failed! Trying next server...",
+							Duration = 4,
+						})
+					end)
+					task.wait(1)
+				else
+					task.wait(5)
+				end
+			end
+		end
+
 		Tabs.Server:AddSection("Boss Hop")
 
 		do
@@ -12371,137 +12627,29 @@ end
 					SaveConfig()
 					if Value then
 						task.spawn(function()
-							local ok, chuText = CheckChuTianjiaoDialogue(3.5)
-							if not Config.AutoHopSacredBeast then
-								return
-							end
-							local appeared = IsSacredBeastAppeared(chuText)
-							local delaySec = Config.HopBossDelay or 5
-							pcall(function()
-								local msg = (chuText and chuText ~= "") and chuText or "No dialogue"
-								if not appeared then
-									msg = msg .. " | Hopping in " .. tostring(delaySec) .. "s..."
-								end
-								Fluent:Notify({
-									Title = "Sacred Beast Hop",
-									Content = msg,
-									Duration = 6,
-								})
-							end)
-							if appeared then
-								Config.AutoHopSacredBeast = false
-								SaveConfig()
-								if AutoHopSacredBeastToggleObj then
-									pcall(function()
-										AutoHopSacredBeastToggleObj:SetValue(false)
-									end)
-								end
-								local targetCF, islandName = GetSacredBeastIslandCFrame(chuText)
-								local c = cachedChar or LocalPlayer.Character
-								local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-								if targetCF and h then
-									h.CFrame = targetCF
-								end
-								pcall(function()
-									Fluent:Notify({
-										Title = "Sacred Beast",
-										Content = targetCF and ("Found Sacred Beast at " .. tostring(islandName) .. "! Teleporting...") or ("Sacred Beast appeared: " .. tostring(chuText)),
-										Duration = 6,
-									})
-								end)
-								task.spawn(function()
-									NotifySacredBeastWebhook(chuText, islandName)
-								end)
-							else
-								task.wait(delaySec)
-								if Config.AutoHopSacredBeast and DoServerHop then
-									DoServerHop("random")
-								end
-							end
+							RunTrackerHop({
+								title = "Sacred Beast Hop",
+								configKey = "AutoHopSacredBeast",
+								getToggle = function()
+									return AutoHopSacredBeastToggleObj
+								end,
+								searchLabel = function()
+									return "Sacred Beast"
+								end,
+								matchFn = function(s, ex)
+									return tostring(s.category or "") == "Chu Tianjiao"
+								end,
+								foundLabel = function(s, ex)
+									if ex and ex.boss then
+										return tostring(ex.boss) .. (ex.island and (" at " .. tostring(ex.island)) or "")
+									end
+									return "Sacred Beast" .. (ex and ex.island and (" at " .. tostring(ex.island)) or "")
+								end,
+							})
 						end)
 					end
 				end,
 			})
-
-			Tabs.Server:AddSlider("HopBossDelaySlider", {
-				Title = "Delay Hop",
-				Default = Config.HopBossDelay or 5,
-				Min = 5,
-				Max = 20,
-				Rounding = 1,
-				Callback = function(Value)
-					Config.HopBossDelay = Value
-					SaveConfig()
-				end,
-			})
-
-			task.spawn(function()
-				task.wait(2.5)
-				if not Config.AutoHopSacredBeast then
-					return
-				end
-				repeat
-					task.wait(0.2)
-				until (
-						game:IsLoaded()
-						and LocalPlayer.Character
-						and (
-							LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-							or LocalPlayer.Character:FindFirstChild("Head")
-						)
-					) or not Config.AutoHopSacredBeast
-				if not Config.AutoHopSacredBeast then
-					return
-				end
-				task.wait(1)
-				local ok, chuText = CheckChuTianjiaoDialogue(3.5)
-				if not Config.AutoHopSacredBeast then
-					return
-				end
-				local appeared = IsSacredBeastAppeared(chuText)
-				local delaySec = Config.HopBossDelay or 5
-				pcall(function()
-					local msg = (chuText and chuText ~= "") and chuText or "No dialogue"
-					if not appeared then
-						msg = msg .. " | Hopping in " .. tostring(delaySec) .. "s..."
-					end
-					Fluent:Notify({
-						Title = "Sacred Beast Hop",
-						Content = msg,
-						Duration = 6,
-					})
-				end)
-				if appeared then
-					Config.AutoHopSacredBeast = false
-					SaveConfig()
-					if AutoHopSacredBeastToggleObj then
-						pcall(function()
-							AutoHopSacredBeastToggleObj:SetValue(false)
-						end)
-					end
-					local targetCF, islandName = GetSacredBeastIslandCFrame(chuText)
-					local c = cachedChar or LocalPlayer.Character
-					local h = (c and c:FindFirstChild("HumanoidRootPart")) or cachedHrp
-					if targetCF and h then
-						h.CFrame = targetCF
-					end
-					pcall(function()
-						Fluent:Notify({
-							Title = "Sacred Beast",
-							Content = targetCF and ("Found Sacred Beast at " .. tostring(islandName) .. "! Teleporting...") or ("Sacred Beast appeared: " .. tostring(chuText)),
-							Duration = 6,
-						})
-					end)
-					task.spawn(function()
-						NotifySacredBeastWebhook(chuText, islandName)
-					end)
-				else
-					task.wait(delaySec)
-					if Config.AutoHopSacredBeast and DoServerHop then
-						DoServerHop("random")
-					end
-				end
-			end)
 		end
 
 		Tabs.Server:AddSection("Weather Hop")
@@ -12515,56 +12663,27 @@ end
 				SaveConfig()
 				if Value then
 					task.spawn(function()
-						local curWeather = tostring(workspace:GetAttribute("Weather") or "")
-						local targetWeather = tostring(Config.SelectedWeather or "")
-						if curWeather == "" then
-							local startWait = os.clock()
-							while (os.clock() - startWait) < 1.5 and curWeather == "" do
-								curWeather = tostring(workspace:GetAttribute("Weather") or "")
-								task.wait(0.1)
-							end
-						end
-						if not Config.AutoHopWeather then
-							return
-						end
-						if curWeather ~= "" and string.lower(curWeather) == string.lower(targetWeather) then
-							Config.AutoHopWeather = false
-							SaveConfig()
-							if AutoHopWeatherToggleObj then
-								pcall(function()
-									AutoHopWeatherToggleObj:SetValue(false)
-								end)
-							end
-							pcall(function()
-								Fluent:Notify({
-									Title = "Weather Hop",
-									Content = "Already in target weather: " .. curWeather .. "! Auto Hop stopped.",
-									Duration = 6,
-								})
-							end)
-							task.spawn(function()
-								SendWeatherWebhook(curWeather, "Current server has target weather: **" .. curWeather .. "**")
-							end)
-							return
-						end
-						local delaySec = Config.HopWeatherDelay or 5
-						pcall(function()
-							Fluent:Notify({
-								Title = "Weather Hop",
-								Content = "Current: "
-									.. (curWeather ~= "" and curWeather or "Unknown")
-									.. ". Target: "
-									.. targetWeather
-									.. ". Hopping in "
-									.. tostring(delaySec)
-									.. "s...",
-								Duration = 5,
-							})
-						end)
-						task.wait(delaySec)
-						if Config.AutoHopWeather and DoServerHop then
-							DoServerHop("random")
-						end
+						RunTrackerHop({
+							title = "Weather Hop",
+							configKey = "AutoHopWeather",
+							getToggle = function()
+								return AutoHopWeatherToggleObj
+							end,
+							searchLabel = function()
+								return tostring(Config.SelectedWeather or "Weather")
+							end,
+							matchFn = function(s, ex)
+								if tostring(s.category or "") ~= "Weather" then
+									return false
+								end
+								local targetW = string.lower(tostring(Config.SelectedWeather or ""))
+								local srvW = string.lower(tostring(s.weather or ""))
+								return targetW ~= "" and srvW == targetW
+							end,
+							foundLabel = function(s, ex)
+								return tostring(s.weather or Config.SelectedWeather)
+							end,
+						})
 					end)
 				end
 			end,
@@ -12581,71 +12700,6 @@ end
 				SaveConfig()
 			end,
 		})
-
-		Tabs.Server:AddSlider("HopWeatherDelaySlider", {
-			Title = "Delay Hop",
-			Default = Config.HopWeatherDelay or 5,
-			Min = 5,
-			Max = 20,
-			Rounding = 1,
-			Callback = function(Value)
-				Config.HopWeatherDelay = Value
-				SaveConfig()
-			end,
-		})
-
-		task.spawn(function()
-			task.wait(2)
-			if not Config.AutoHopWeather then
-				return
-			end
-			repeat
-				task.wait(0.2)
-			until workspace:GetAttribute("Weather") or not Config.AutoHopWeather
-			if not Config.AutoHopWeather then
-				return
-			end
-			local curWeather = tostring(workspace:GetAttribute("Weather") or "")
-			local targetWeather = tostring(Config.SelectedWeather or "")
-			if curWeather ~= "" and string.lower(curWeather) == string.lower(targetWeather) then
-				Config.AutoHopWeather = false
-				SaveConfig()
-				if AutoHopWeatherToggleObj then
-					pcall(function()
-						AutoHopWeatherToggleObj:SetValue(false)
-					end)
-				end
-				pcall(function()
-					Fluent:Notify({
-						Title = "Weather Hop",
-						Content = "Found target weather: " .. curWeather .. "! Auto Hop stopped.",
-						Duration = 6,
-					})
-				end)
-				task.spawn(function()
-					SendWeatherWebhook(curWeather, "Found target weather: **" .. curWeather .. "**")
-				end)
-			else
-				local delaySec = Config.HopWeatherDelay or 5
-				pcall(function()
-					Fluent:Notify({
-						Title = "Weather Hop",
-						Content = "Current: "
-							.. (curWeather ~= "" and curWeather or "Unknown")
-							.. ". Target: "
-							.. targetWeather
-							.. ". Hopping in "
-							.. tostring(delaySec)
-							.. "s...",
-						Duration = 5,
-					})
-				end)
-				task.wait(delaySec)
-				if Config.AutoHopWeather then
-					DoServerHop("random")
-				end
-			end
-		end)
 
 		local function ToHopMultiMap(list)
 			local map = {}
@@ -12768,17 +12822,6 @@ end
 		Tabs.Server:AddSection("Merchant Hop")
 
 		local AutoHopMerchantToggleObj
-		local merchantHopOpts = {
-			title = "Merchant Hop",
-			configKey = "AutoHopMerchant",
-			delayKey = "HopMerchantDelay",
-			notFoundMsg = "No selected merchant spawned",
-			findFn = FindMatchingMerchant,
-			getToggle = function()
-				return AutoHopMerchantToggleObj
-			end,
-		}
-
 		AutoHopMerchantToggleObj = Tabs.Server:AddToggle("AutoHopMerchantToggle", {
 			Title = "Auto Hop Merchant",
 			Default = Config.AutoHopMerchant,
@@ -12787,7 +12830,28 @@ end
 				SaveConfig()
 				if Value then
 					task.spawn(function()
-						RunEntityAutoHop(merchantHopOpts, false)
+						RunTrackerHop({
+							title = "Merchant Hop",
+							configKey = "AutoHopMerchant",
+							getToggle = function()
+								return AutoHopMerchantToggleObj
+							end,
+							searchLabel = function()
+								return table.concat(Config.SelectedHopMerchants or { "Maoshan", "Taoist" }, ", ")
+							end,
+							matchFn = function(s, ex)
+								local cat = tostring(s.category or "")
+								for _, m in ipairs(Config.SelectedHopMerchants or {}) do
+									if string.lower(tostring(m)) == string.lower(cat) then
+										return true
+									end
+								end
+								return false
+							end,
+							foundLabel = function(s, ex)
+								return tostring(s.category or "Merchant") .. (ex and ex.island and (" at " .. tostring(ex.island)) or "")
+							end,
+						})
 					end)
 				end
 			end,
@@ -12808,36 +12872,9 @@ end
 			end,
 		})
 
-		Tabs.Server:AddSlider("HopMerchantDelaySlider", {
-			Title = "Delay Hop",
-			Default = Config.HopMerchantDelay or 5,
-			Min = 5,
-			Max = 20,
-			Rounding = 1,
-			Callback = function(Value)
-				Config.HopMerchantDelay = Value
-				SaveConfig()
-			end,
-		})
-
-		task.spawn(function()
-			RunEntityAutoHop(merchantHopOpts, true)
-		end)
-
 		Tabs.Server:AddSection("God Spirit Hop")
 
 		local AutoHopGodSpiritToggleObj
-		local godSpiritHopOpts = {
-			title = "God Spirit Hop",
-			configKey = "AutoHopGodSpirit",
-			delayKey = "HopGodSpiritDelay",
-			notFoundMsg = "No selected God Spirit spawned",
-			findFn = FindMatchingGodSpirit,
-			getToggle = function()
-				return AutoHopGodSpiritToggleObj
-			end,
-		}
-
 		AutoHopGodSpiritToggleObj = Tabs.Server:AddToggle("AutoHopGodSpiritToggle", {
 			Title = "Auto Hop God Spirit",
 			Default = Config.AutoHopGodSpirit,
@@ -12846,7 +12883,31 @@ end
 				SaveConfig()
 				if Value then
 					task.spawn(function()
-						RunEntityAutoHop(godSpiritHopOpts, false)
+						RunTrackerHop({
+							title = "God Spirit Hop",
+							configKey = "AutoHopGodSpirit",
+							getToggle = function()
+								return AutoHopGodSpiritToggleObj
+							end,
+							searchLabel = function()
+								return table.concat(Config.SelectedHopGodSpirits or { "Yellow", "Blue", "Green" }, ", ") .. " God Spirit"
+							end,
+							matchFn = function(s, ex)
+								if tostring(s.category or "") ~= "God Spirit" then
+									return false
+								end
+								local col = string.lower(tostring((ex and ex.color) or ""))
+								for _, c in ipairs(Config.SelectedHopGodSpirits or {}) do
+									if string.lower(tostring(c)) == col then
+										return true
+									end
+								end
+								return false
+							end,
+							foundLabel = function(s, ex)
+								return tostring((ex and ex.color) or "God Spirit") .. " God Spirit" .. (ex and ex.island and (" at " .. tostring(ex.island)) or "")
+							end,
+						})
 					end)
 				end
 			end,
@@ -12866,22 +12927,6 @@ end
 				end
 			end,
 		})
-
-		Tabs.Server:AddSlider("HopGodSpiritDelaySlider", {
-			Title = "Delay Hop",
-			Default = Config.HopGodSpiritDelay or 5,
-			Min = 5,
-			Max = 20,
-			Rounding = 1,
-			Callback = function(Value)
-				Config.HopGodSpiritDelay = Value
-				SaveConfig()
-			end,
-		})
-
-		task.spawn(function()
-			RunEntityAutoHop(godSpiritHopOpts, true)
-		end)
 	end
 
 	do
@@ -12902,15 +12947,6 @@ end
 		})
 
 		Tabs.Webhook:AddSection("Notifications")
-
-		Tabs.Webhook:AddToggle("WebhookSacredBeastToggle", {
-			Title = "Sacred Beast Dialogue",
-			Default = Config.WebhookSacredBeast,
-			Callback = function(Value)
-				Config.WebhookSacredBeast = Value
-				SaveConfig()
-			end,
-		})
 
 
 		Tabs.Webhook:AddToggle("WebhookWeatherToggle", {
