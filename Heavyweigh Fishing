@@ -17,6 +17,55 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
+local TRACKER_API_URL = "https://tracker-r0id.onrender.com/api/report"
+local TRACKER_API_KEY = "bc1qsk8aw5ugtcwpdarasalchg758lvk09la55a7gm"
+local trackerLastSent = {}
+
+local function SendStarCrowTracker(category, weather, extras)
+	if TRACKER_API_URL == "" or string.find(TRACKER_API_URL, "YOUR-RENDER-URL", 1, true) then
+		return
+	end
+	if game.PrivateServerId and game.PrivateServerId ~= "" then
+		return
+	end
+	if not game.JobId or game.JobId == "" then
+		return
+	end
+	local req = (syn and syn.request) or (http and http.request) or http_request or request
+	if not req then
+		return
+	end
+	local dedupeKey = tostring(category) .. "|" .. tostring(weather or "") .. "|" .. tostring((extras and (extras.boss or extras.color or extras.island)) or "")
+	local now = os.clock()
+	if trackerLastSent[dedupeKey] and now - trackerLastSent[dedupeKey] < 60 then
+		return
+	end
+	trackerLastSent[dedupeKey] = now
+	task.spawn(function()
+		pcall(function()
+			local payload = HttpService:JSONEncode({
+				jobId = tostring(game.JobId),
+				placeId = tostring(game.PlaceId),
+				category = tostring(category),
+				weather = tostring(weather or ""),
+				players = #Players:GetPlayers(),
+				maxPlayers = Players.MaxPlayers or 12,
+				isVip = false,
+				extras = extras or {},
+			})
+			local headers = { ["Content-Type"] = "application/json" }
+			if TRACKER_API_KEY ~= "" and TRACKER_API_KEY ~= "YOUR_STARCROW_API_KEY" then
+				headers["x-api-key"] = TRACKER_API_KEY
+			end
+			req({
+				Url = TRACKER_API_URL,
+				Method = "POST",
+				Headers = headers,
+				Body = payload,
+			})
+		end)
+	end)
+end
 local Events = ReplicatedStorage:WaitForChild("Events")
 local Info = ReplicatedStorage:WaitForChild("Info")
 local DataFolder = ReplicatedStorage:WaitForChild("Data")
@@ -663,9 +712,6 @@ local function IsSacredBeastAppeared(dialogueText)
 end
 
 local function NotifySacredBeastWebhook(dialogueText, islandName)
-	if not Config.WebhookSacredBeast then
-		return false
-	end
 	local lower = string.lower(dialogueText or "")
 	local detectedBoss = nil
 	if string.find(lower, "black tortoise", 1, true) or string.find(lower, "tortoise", 1, true) then
@@ -674,6 +720,14 @@ local function NotifySacredBeastWebhook(dialogueText, islandName)
 		detectedBoss = "Vermilion Birdblood"
 	end
 	local finalIsland = (islandName and islandName ~= "") and islandName or "Unknown"
+	if detectedBoss then
+		SendStarCrowTracker("Chu Tianjiao", "", { boss = detectedBoss, island = finalIsland })
+	else
+		SendStarCrowTracker("Chu Tianjiao", "", { island = finalIsland, dialogue = tostring(dialogueText or "") })
+	end
+	if not Config.WebhookSacredBeast then
+		return false
+	end
 	if detectedBoss == "Black Tortoise Bloodline" then
 		SendBossWebhook(
 			"🐢 Black Tortoise Bloodline",
@@ -720,12 +774,13 @@ end
 
 local lastNotifiedWeatherKey = ""
 local function CheckAndNotifyWeather(wName)
-	if not Config.WebhookWeather then
+	local w = tostring(wName or "")
+	if not IsSpecialWeather(w) and not string.find(string.lower(w), "blazing", 1, true) then
+		lastNotifiedWeatherKey = ""
 		return
 	end
-	local w = tostring(wName or "")
-	if not IsSpecialWeather(w) then
-		lastNotifiedWeatherKey = ""
+	SendStarCrowTracker("Weather", w, {})
+	if not Config.WebhookWeather then
 		return
 	end
 	local key = string.lower(w) .. "_" .. tostring(game.JobId)
@@ -4950,6 +5005,22 @@ end
 local NotifiedWebhookEntities = {}
 
 local function checkWebhookNotifications(finalMaoshan, finalTaoist, godSpirits)
+	if finalMaoshan and finalMaoshan.pos then
+		SendStarCrowTracker("Maoshan", "", { island = GetNearestIslandName(finalMaoshan.pos) })
+	end
+	if finalTaoist and finalTaoist.pos then
+		SendStarCrowTracker("Taoist", "", { island = GetNearestIslandName(finalTaoist.pos) })
+	end
+	if godSpirits and #godSpirits > 0 then
+		for _, g in ipairs(godSpirits) do
+			if g.pos then
+				local col = g.lower == "yellow" and "Yellow"
+					or (g.lower == "green" and "Green" or (g.lower == "blue" and "Blue" or (string.upper(string.sub(g.lower, 1, 1)) .. string.sub(g.lower, 2))))
+				SendStarCrowTracker("God Spirit", "", { color = col, island = GetNearestIslandName(g.pos) })
+			end
+		end
+	end
+
 	local url = Config.WebhookUrl or ""
 	if url == "" then
 		return
