@@ -155,6 +155,7 @@ local Config = {
 	AutoHopWeather = false,
 	SelectedWeather = "Thunderstorm",
 	AutoHopSacredBeast = false,
+	SelectedHopSacredBeasts = { "Vermilion Birdblood", "Black Tortoise Bloodline" },
 	FilterFishEnabled = false,
 	FilterFishTarget = {},
 	BossHitDelay = 15,
@@ -12618,6 +12619,11 @@ end
 		Tabs.Server:AddSection("Boss Hop")
 
 		do
+			local sacredBeastValidKeys = { "Vermilion Birdblood", "Black Tortoise Bloodline" }
+			if type(Config.SelectedHopSacredBeasts) ~= "table" or #Config.SelectedHopSacredBeasts == 0 then
+				Config.SelectedHopSacredBeasts = { "Vermilion Birdblood", "Black Tortoise Bloodline" }
+			end
+
 			local AutoHopSacredBeastToggleObj
 			AutoHopSacredBeastToggleObj = Tabs.Server:AddToggle("AutoHopSacredBeastToggle", {
 				Title = "Auto Hop Sacred Beast",
@@ -12634,10 +12640,22 @@ end
 									return AutoHopSacredBeastToggleObj
 								end,
 								searchLabel = function()
-									return "Sacred Beast"
+									return table.concat(Config.SelectedHopSacredBeasts or sacredBeastValidKeys, ", ")
 								end,
 								matchFn = function(s, ex)
-									return tostring(s.category or "") == "Chu Tianjiao"
+									if tostring(s.category or "") ~= "Chu Tianjiao" then
+										return false
+									end
+									local bossName = string.lower(tostring((ex and ex.boss) or ""))
+									if bossName == "" then
+										return false
+									end
+									for _, b in ipairs(Config.SelectedHopSacredBeasts or sacredBeastValidKeys) do
+										if string.lower(tostring(b)) == bossName then
+											return true
+										end
+									end
+									return false
 								end,
 								foundLabel = function(s, ex)
 									if ex and ex.boss then
@@ -12647,6 +12665,31 @@ end
 								end,
 							})
 						end)
+					end
+				end,
+			})
+
+			local sbDefaultMap = {}
+			for _, v in ipairs(Config.SelectedHopSacredBeasts) do
+				sbDefaultMap[v] = true
+			end
+			Tabs.Server:AddDropdown("SelectHopSacredBeastDropdown", {
+				Title = "Select Sacred Beast",
+				Values = sacredBeastValidKeys,
+				Default = sbDefaultMap,
+				Multi = true,
+				Callback = function(Value)
+					local picked = {}
+					if type(Value) == "table" then
+						for _, k in ipairs(sacredBeastValidKeys) do
+							if Value[k] == true then
+								table.insert(picked, k)
+							end
+						end
+					end
+					if #picked > 0 then
+						Config.SelectedHopSacredBeasts = picked
+						SaveConfig()
 					end
 				end,
 			})
