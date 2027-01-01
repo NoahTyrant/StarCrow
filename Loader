@@ -48,10 +48,6 @@ local games = {
     {
         places = {73251213967624},
         url = "https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/Criminal%20Simulator"
-    },
-    {
-        places = {75321788065514, 83809164067819},
-        url = "https://raw.githubusercontent.com/NoahTyrant/StarCrow/refs/heads/main/One%20Piece%20Arena"
     }
 }
 
