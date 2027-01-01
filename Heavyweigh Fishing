@@ -12411,6 +12411,11 @@ end
 		})
 
 		local TRACKER_SERVERS_URL = "https://tracker-r0id.onrender.com/api/servers"
+		local trackerUiReady = false
+		Config.AutoHopSacredBeast = false
+		Config.AutoHopWeather = false
+		Config.AutoHopMerchant = false
+		Config.AutoHopGodSpirit = false
 
 		local function FetchTrackerServers()
 			local req = (syn and syn.request) or (http and http.request) or http_request or request
@@ -12455,6 +12460,9 @@ end
 				local servers = FetchTrackerServers()
 				local matched = nil
 				local matchedExtras = nil
+				local isFallback = false
+				local fallbackSrv = nil
+				local fallbackEx = nil
 				for _, s in ipairs(servers) do
 					local jid = s and s.job_id and tostring(s.job_id) or ""
 					if jid ~= "" and jid ~= tostring(game.JobId) and not triedJobIds[jid] then
@@ -12473,18 +12481,32 @@ end
 								matched = s
 								matchedExtras = ex
 								break
+							elseif opts.fallbackFn and not fallbackSrv and opts.fallbackFn(s, ex) then
+								fallbackSrv = s
+								fallbackEx = ex
 							end
 						end
 					end
 				end
+				if not matched and fallbackSrv then
+					matched = fallbackSrv
+					matchedExtras = fallbackEx
+					isFallback = true
+				end
 				if matched and Config[opts.configKey] then
 					local jid = tostring(matched.job_id)
 					triedJobIds[jid] = true
-					local foundName = opts.foundLabel(matched, matchedExtras)
+					local notifyMsg = ""
+					if isFallback and opts.fallbackMsg then
+						notifyMsg = opts.fallbackMsg(matched, matchedExtras)
+					else
+						local foundName = opts.foundLabel(matched, matchedExtras)
+						notifyMsg = "Found " .. foundName .. "! Joining in 3 seconds..."
+					end
 					pcall(function()
 						Fluent:Notify({
 							Title = opts.title,
-							Content = "Found " .. foundName .. "! Joining in 3 seconds...",
+							Content = notifyMsg,
 							Duration = 5,
 						})
 					end)
@@ -12541,8 +12563,11 @@ end
 			local AutoHopSacredBeastToggleObj
 			AutoHopSacredBeastToggleObj = Tabs.Server:AddToggle("AutoHopSacredBeastToggle", {
 				Title = "Auto Hop Sacred Beast",
-				Default = Config.AutoHopSacredBeast,
+				Default = false,
 				Callback = function(Value)
+					if not trackerUiReady then
+						return
+					end
 					Config.AutoHopSacredBeast = Value
 					SaveConfig()
 					if Value then
@@ -12570,6 +12595,16 @@ end
 										end
 									end
 									return false
+								end,
+								fallbackFn = function(s, ex)
+									if tostring(s.category or "") ~= "Chu Tianjiao" then
+										return false
+									end
+									return ex and type(ex.dialogue) == "string" and ex.dialogue ~= ""
+								end,
+								fallbackMsg = function(s, ex)
+									local isl = (ex and ex.island and ex.island ~= "" and ex.island ~= "Unknown") and (" at " .. tostring(ex.island)) or ""
+									return "Selected boss not found on tracker. Joining a random Sacred Beast dialogue server" .. isl .. " in 3 seconds..."
 								end,
 								foundLabel = function(s, ex)
 									if ex and ex.boss then
@@ -12614,8 +12649,11 @@ end
 		local AutoHopWeatherToggleObj
 		AutoHopWeatherToggleObj = Tabs.Server:AddToggle("AutoHopWeatherToggle", {
 			Title = "Auto Hop Weather",
-			Default = Config.AutoHopWeather,
+			Default = false,
 			Callback = function(Value)
+				if not trackerUiReady then
+					return
+				end
 				Config.AutoHopWeather = Value
 				SaveConfig()
 				if Value then
@@ -12781,8 +12819,11 @@ end
 		local AutoHopMerchantToggleObj
 		AutoHopMerchantToggleObj = Tabs.Server:AddToggle("AutoHopMerchantToggle", {
 			Title = "Auto Hop Merchant",
-			Default = Config.AutoHopMerchant,
+			Default = false,
 			Callback = function(Value)
+				if not trackerUiReady then
+					return
+				end
 				Config.AutoHopMerchant = Value
 				SaveConfig()
 				if Value then
@@ -12834,8 +12875,11 @@ end
 		local AutoHopGodSpiritToggleObj
 		AutoHopGodSpiritToggleObj = Tabs.Server:AddToggle("AutoHopGodSpiritToggle", {
 			Title = "Auto Hop God Spirit",
-			Default = Config.AutoHopGodSpirit,
+			Default = false,
 			Callback = function(Value)
+				if not trackerUiReady then
+					return
+				end
 				Config.AutoHopGodSpirit = Value
 				SaveConfig()
 				if Value then
@@ -12884,6 +12928,8 @@ end
 				end
 			end,
 		})
+
+		trackerUiReady = true
 	end
 
 	do
