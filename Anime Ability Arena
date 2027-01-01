@@ -256,7 +256,7 @@ local punchAbilityCache = {}
 local cachedAnimator = nil
 local cachedCharacter = nil
 
-local hookedAnimators = {}
+local hookedAnimators = setmetatable({}, { __mode = "k" })
 
 local function hookAnimator(anim)
     if not anim or hookedAnimators[anim] then return end
@@ -782,12 +782,24 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
+local cachedCharParts = {}
+local cachedPartsChar = nil
+
 RunService.Stepped:Connect(function()
     if isCombatActive() then
         local char = LocalPlayer.Character
         if char then
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") then
+            if char ~= cachedPartsChar then
+                cachedPartsChar = char
+                cachedCharParts = {}
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        table.insert(cachedCharParts, part)
+                    end
+                end
+            end
+            for _, part in ipairs(cachedCharParts) do
+                if part.Parent then
                     part.CanCollide = false
                 end
             end
@@ -806,33 +818,6 @@ local function getPlayerNames()
 end
 
 local npcCache = setmetatable({}, { __mode = "k" })
-
-local function registerNPC(model)
-    if not model or not model:IsA("Model") then return end
-    if model == LocalPlayer.Character then return end
-    if Players:GetPlayerFromCharacter(model) then return end
-    local hum = model:FindFirstChildOfClass("Humanoid")
-    local hrp = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso")
-    if hum and hrp then
-        npcCache[model] = true
-    end
-end
-
-for _, desc in ipairs(workspace:GetDescendants()) do
-    if desc:IsA("Humanoid") and desc.Parent and desc.Parent:IsA("Model") then
-        registerNPC(desc.Parent)
-    end
-end
-
-workspace.DescendantAdded:Connect(function(desc)
-    if desc:IsA("Humanoid") and desc.Parent and desc.Parent:IsA("Model") then
-        registerNPC(desc.Parent)
-    elseif desc:IsA("Model") then
-        task.defer(function()
-            registerNPC(desc)
-        end)
-    end
-end)
 
 local function getAutoKillTarget()
     local char = LocalPlayer.Character
@@ -1237,7 +1222,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 local touchJumpController = nil
-local hookedJumpButtons = {}
+local hookedJumpButtons = setmetatable({}, { __mode = "k" })
 
 local function performInfJump()
     local char = LocalPlayer.Character
@@ -1532,8 +1517,13 @@ local function makeDraggableFloat(b, posKey)
     return function() return moved end, function() moved = false end
 end
 
+local activeFloatTween = nil
 local function setFloatStrokeActive(stroke, active)
     if not stroke then return end
+    if activeFloatTween then
+        pcall(function() activeFloatTween:Cancel() end)
+        activeFloatTween = nil
+    end
     local oldGradient = stroke:FindFirstChildOfClass("UIGradient")
     if oldGradient then oldGradient:Destroy() end
     local gradient = Instance.new("UIGradient")
@@ -1546,9 +1536,8 @@ local function setFloatStrokeActive(stroke, active)
             ColorSequenceKeypoint.new(1, Color3.fromRGB(170, 70, 255)),
         })
         gradient.Parent = stroke
-        task.spawn(function()
-            TweenService:Create(gradient, TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }):Play()
-        end)
+        activeFloatTween = TweenService:Create(gradient, TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 })
+        activeFloatTween:Play()
     else
         stroke.Color = Color3.fromRGB(255, 255, 255)
         stroke.Thickness = 1.6
@@ -1558,9 +1547,8 @@ local function setFloatStrokeActive(stroke, active)
             ColorSequenceKeypoint.new(1, Color3.fromRGB(60, 0, 120)),
         })
         gradient.Parent = stroke
-        task.spawn(function()
-            TweenService:Create(gradient, TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Rotation = 180 }):Play()
-        end)
+        activeFloatTween = TweenService:Create(gradient, TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Rotation = 180 })
+        activeFloatTween:Play()
     end
 end
 
