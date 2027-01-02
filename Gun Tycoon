@@ -1179,8 +1179,9 @@ local Tabs = {
     Player = Window:AddTab({ Title = "Player", Icon = "user" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
-Tabs.Info:AddButton({
-    Title = "Discord Server",
+local InfoSection = Tabs.Info:AddSection("Info")
+InfoSection:AddButton({
+    Title = "Copy Discord Link",
     Description = "https://discord.gg/Bphvx2XjmF",
     Callback = function()
         if setclipboard then
