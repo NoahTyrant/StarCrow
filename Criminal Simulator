@@ -855,11 +855,28 @@ Window = Fluent:CreateWindow({
 Fluent.MinimizeKey = minimizeKey
 
 local Tabs = {
+    Info = Window:AddTab({ Title = "Info", Icon = "info" }),
     ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
     Combat = Window:AddTab({ Title = "Combat", Icon = "crosshair" }),
     Misc = Window:AddTab({ Title = "Misc", Icon = "wrench" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
+Tabs.Info:AddButton({
+    Title = "Discord Server",
+    Description = "https://discord.gg/Bphvx2XjmF",
+    Callback = function()
+        if setclipboard then
+            setclipboard("https://discord.gg/Bphvx2XjmF")
+        elseif toclipboard then
+            toclipboard("https://discord.gg/Bphvx2XjmF")
+        end
+        Fluent:Notify({
+            Title = "StarCrow Hub",
+            Content = "Copied Discord link!",
+            Duration = 3
+        })
+    end
+})
 
 Tabs.ESP:AddSection("Players")
 
