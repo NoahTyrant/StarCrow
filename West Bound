@@ -1119,6 +1119,7 @@ end)
 Window = Fluent:CreateWindow({ Title = "StarCrow Hub", SubTitle = " | West Bound", TabWidth = 130, Size = UDim2.fromOffset(460, 400), Acrylic = false, Theme = S.Config.UITheme or "Amethyst", MinimizeKey = minimizeKey })
 
 local Tabs = {
+    Info = Window:AddTab({ Title = "Info", Icon = "info" }),
     Aim       = Window:AddTab({ Title = "Combat",    Icon = "crosshair" }),
     Player    = Window:AddTab({ Title = "Player",    Icon = "user" }),
     ESP       = Window:AddTab({ Title = "ESP",       Icon = "eye" }),
@@ -1126,6 +1127,22 @@ local Tabs = {
     Westbound = Window:AddTab({ Title = "Misc",      Icon = "shield" }),
     Settings  = Window:AddTab({ Title = "Settings",  Icon = "settings" })
 }
+Tabs.Info:AddButton({
+    Title = "Discord Server",
+    Description = "https://discord.gg/Bphvx2XjmF",
+    Callback = function()
+        if setclipboard then
+            setclipboard("https://discord.gg/Bphvx2XjmF")
+        elseif toclipboard then
+            toclipboard("https://discord.gg/Bphvx2XjmF")
+        end
+        Fluent:Notify({
+            Title = "StarCrow Hub",
+            Content = "Copied Discord link!",
+            Duration = 3
+        })
+    end
+})
 
 Tabs.Aim:AddSection("Silent Aim")
 Tabs.Aim:AddToggle("AimPlayer", { Title = "Silent Aim Player", Default = S.Config.AimPlayer, Callback = function(v) S.Config.AimPlayer = v if v then InitSilentAimHook() end SaveConfig() end })
