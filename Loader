@@ -54,15 +54,31 @@ local games = {
 local lobbyIds = {104770044244450, 83048653078891}
 
 if table.find(lobbyIds, pid) then
+    getgenv().StarCrowLoaderRan = false
     lp:Kick("Do not execute in Lobby")
     return
 end
 
 for _, g in ipairs(games) do
     if table.find(g.places, pid) then
-        loadstring(game:HttpGet(g.url))()
+        local ok, err = pcall(function()
+            local src = game:HttpGet(g.url)
+            local fn = assert(loadstring(src))
+            fn()
+        end)
+        if not ok then
+            getgenv().StarCrowLoaderRan = false
+            pcall(function()
+                StarterGui:SetCore("SendNotification", {
+                    Title = "StarCrow Hub",
+                    Text = "Failed to load script, please execute again!",
+                    Duration = 4
+                })
+            end)
+        end
         return
     end
 end
 
+getgenv().StarCrowLoaderRan = false
 lp:Kick("Game not supported")
