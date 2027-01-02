@@ -1851,6 +1851,7 @@ local Window = Fluent:CreateWindow({
 })
 
 local Tabs = {
+    Info = Window:AddTab({ Title = "Info", Icon = "info" }),
     Main = Window:AddTab({ Title = "Main", Icon = "home" }),
     Player = Window:AddTab({ Title = "Player", Icon = "user" }),
     Item = Window:AddTab({ Title = "Item", Icon = "package" }),
@@ -1859,6 +1860,22 @@ local Tabs = {
     Teleport = Window:AddTab({ Title = "Teleport", Icon = "map-pin" }),
     Settings = Window:AddTab({ Title = "Settings", Icon = "settings" })
 }
+Tabs.Info:AddButton({
+    Title = "Discord Server",
+    Description = "https://discord.gg/Bphvx2XjmF",
+    Callback = function()
+        if setclipboard then
+            setclipboard("https://discord.gg/Bphvx2XjmF")
+        elseif toclipboard then
+            toclipboard("https://discord.gg/Bphvx2XjmF")
+        end
+        Fluent:Notify({
+            Title = "StarCrow Hub",
+            Content = "Copied Discord link!",
+            Duration = 3
+        })
+    end
+})
 
 local FastAttackToggleObj, FastAttackSliderObj, NPCHitboxToggleObj, NPCHitboxSliderObj
 local KillAuraToggleObj, KillAuraSliderObj
